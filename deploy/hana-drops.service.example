@@ -7,6 +7,7 @@ Wants=network-online.target
 Type=simple
 User=zoro
 WorkingDirectory=/home/zoro/projects/Hana_Drops
+Environment=HOME=/home/zoro
 Environment=HOST=127.0.0.1
 Environment=PORT=8095
 Environment=DEFAULT_TZ=Asia/Kolkata

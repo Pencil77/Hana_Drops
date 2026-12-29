@@ -7,6 +7,7 @@ Wants=network-online.target
 Type=simple
 User=zoro
 WorkingDirectory=/home/zoro/projects/Hana_Drops
+Environment=HOME=/home/zoro
 Environment=LOCAL_URL=http://127.0.0.1:8095
 Environment=WORKER_REGISTER_URL=https://hana-drops.byflow.workers.dev/__tunnel/register
 ExecStart=/usr/bin/infisical run --projectId=9377c5d1-6d68-4b35-bfa8-715fa455b207 --env=prod -- /home/zoro/projects/Hana_Drops/.venv/bin/python /home/zoro/projects/Hana_Drops/deploy/tunnel_runner.py
