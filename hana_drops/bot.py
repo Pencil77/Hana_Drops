@@ -403,11 +403,56 @@ def _require_onboarded(storage: Storage, update: Update) -> dict[str, Any] | Non
     return user
 
 
+def _earlier_today_prompt(user: dict[str, Any]) -> tuple[str, InlineKeyboardMarkup]:
+    local_now = now_local(user["tz"])
+    tz_label = tz_short_label(user["tz"], local_now)
+    now_str = format_min(local_now.hour * 60 + local_now.minute, include_next_day=False)
+    text = (
+        f"💧 <b>Earlier today (before {now_str} {tz_label}):</b>\n"
+        "Have you already used your drops &amp; tablets from morning up to now?\n\n"
+        "<i>I won't mark past slots as missed — I'll start reminding you from now forward.</i>"
+    )
+    kb = InlineKeyboardMarkup([
+        [InlineKeyboardButton("✅ Yes, already taken (Recommended)", callback_data="ed:y")],
+        [InlineKeyboardButton("Skip past — fresh start from now", callback_data="ed:n")],
+    ])
+    return text, kb
+
+
+def _resolve_earlier_today(storage: Storage, user: dict[str, Any], *, mark_taken: bool) -> int:
+    uid = int(user["user_id"])
+    local_now = now_local(user["tz"])
+    today_iso = local_now.date().isoformat()
+    cutoff_min = local_now.hour * 60 + local_now.minute - 15
+    schedule = _build_schedule_for_date(storage, user, today_iso)
+    now_ts = int(time.time())
+    count = 0
+
+    for sess in schedule.drop_sessions:
+        if sess.nominal_min < cutoff_min:
+            storage.mark_notified(uid, today_iso, f"session:{sess.session_key}")
+            for item in sess.items:
+                if item.status == "pending":
+                    if mark_taken:
+                        storage.log_dose(uid, today_iso, item.med_id, item.slot_index, item.nominal_min, "taken", actual_ts=now_ts, record_undo=False)
+                    count += 1
+
+    for tab in schedule.tablet_events:
+        if tab.nominal_min < cutoff_min:
+            storage.mark_notified(uid, today_iso, f"tablet:{tab.med_id}:{tab.slot_index}:{tab.nominal_min}")
+            if tab.status == "pending":
+                if mark_taken:
+                    storage.log_dose(uid, today_iso, tab.med_id, tab.slot_index, tab.nominal_min, "taken", actual_ts=now_ts, record_undo=False)
+                count += 1
+    return count
+
+
 def _apply_surgery_date(
     storage: Storage, user: dict[str, Any], iso_date: str, webapp_url: str = ""
 ) -> tuple[str, InlineKeyboardMarkup]:
     uid = int(user["user_id"])
-    today = now_local(user["tz"]).date()
+    local_now = now_local(user["tz"])
+    today = local_now.date()
     day = recovery_day(iso_date, today)
     user = storage.update_user(uid, surgery_date=iso_date, onboarding_step="done") or user
 
@@ -421,6 +466,10 @@ def _apply_surgery_date(
             [InlineKeyboardButton("Start all counts fresh (0 taken)", callback_data="mc:zero")],
         ])
         return text, kb
+
+    now_min = local_now.hour * 60 + local_now.minute
+    if now_min > int(user["default_start_min"]) + 30:
+        return _earlier_today_prompt(user)
 
     schedule = _build_schedule_for_date(storage, user, today.isoformat())
     summary_text, summary_kb = _today_summary_message(schedule, webapp_url, tz_name=user["tz"])
@@ -700,7 +749,8 @@ def build_application(config: Config, storage: Storage) -> Application:
             # Mid-course tablet offset preset
             if data.startswith("mc:"):
                 mode = data.split(":", 1)[1]
-                today_iso = now_local(user["tz"]).date().isoformat()
+                local_now = now_local(user["tz"])
+                today_iso = local_now.date().isoformat()
                 day = recovery_day(user["surgery_date"], today_iso)
                 overrides = storage.get_overrides(uid)
                 for spec in MEDICATIONS:
@@ -709,9 +759,27 @@ def build_application(config: Config, storage: Storage) -> Application:
                     dur = int((overrides.get(spec.med_id) or {}).get("duration_days") or spec.default_duration_days)
                     offset = scheduled_oral_doses_before_day(spec, day, dur) if mode == "est" else 0
                     storage.set_med_override(uid, spec.med_id, taken_offset=offset)
+                # Ask about earlier doses today if onboarding mid-day!
+                now_min = local_now.hour * 60 + local_now.minute
+                if now_min > int(user["default_start_min"]) + 30:
+                    e_text, e_kb = _earlier_today_prompt(user)
+                    await q.answer("Counts saved!")
+                    await q.edit_message_text(e_text, parse_mode=ParseMode.HTML, reply_markup=e_kb)
+                    return
                 schedule = _build_schedule_for_date(storage, user, today_iso)
                 text, kb = _today_summary_message(schedule, config.webapp_url, tz_name=user["tz"])
                 await q.answer("Counts initialized!")
+                await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+                return
+
+            # Earlier-today drops/tablets acknowledgment during mid-day onboarding
+            if data.startswith("ed:"):
+                mark_taken = data.split(":", 1)[1] == "y"
+                _resolve_earlier_today(storage, user, mark_taken=mark_taken)
+                today_iso = now_local(user["tz"]).date().isoformat()
+                schedule = _build_schedule_for_date(storage, user, today_iso)
+                text, kb = _today_summary_message(schedule, config.webapp_url, tz_name=user["tz"])
+                await q.answer("Earlier doses marked taken!" if mark_taken else "Starting fresh from now!")
                 await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
                 return
 

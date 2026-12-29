@@ -32,6 +32,9 @@ async def test_scheduler_idempotent_gap_ping_snooze_and_catchup(tmp_path: Path):
     bot = FakeBot()
     # Exact 09:00 IST on 2026-12-21 (Day 1 for user 101, Day 3 for user 202)
     t_0900 = local_ts_for_service_min("2026-12-21", 540, "Asia/Kolkata")
+    # Model existing users who joined BEFORE the simulated day started.
+    st.conn.execute("UPDATE users SET created_at=?", (t_0900 - 3600,))
+    st.conn.commit()
     sent_first = await run_scheduler_tick(bot, st, now_ts=t_0900)
     assert sent_first > 0
     count_after_first = len(bot.sent)
@@ -73,4 +76,15 @@ async def test_scheduler_idempotent_gap_ping_snooze_and_catchup(tmp_path: Path):
     assert st.get_day_logs(101, "2026-12-21")[("limcee", 0)]["status"] == "taken"
     assert st.undo_last(101)["action_type"] == "dose"
     assert ("limcee", 0) not in st.get_day_logs(101, "2026-12-21")
+
+    # Brand-new user joining mid-day (17:07 IST) must NOT get "Missed window catch-up" spam for morning slots!
+    st.upsert_user(303, first_name="NewFriend", default_tz="Asia/Kolkata")
+    st.update_user(303, surgery_date="2026-12-21", onboarding_step="done")
+    t_1707 = local_ts_for_service_min("2026-12-21", 17 * 60 + 7, "Asia/Kolkata")
+    st.conn.execute("UPDATE users SET created_at=? WHERE user_id=303", (t_1707,))
+    st.conn.commit()
+    before_new = len(bot.sent)
+    await run_scheduler_tick(bot, st, now_ts=t_1707, missed_grace_min=45)
+    u303_catchup = [txt for uid, txt in bot.sent[before_new:] if uid == 303 and "Missed window catch-up" in txt]
+    assert u303_catchup == []
     st.close()

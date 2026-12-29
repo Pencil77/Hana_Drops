@@ -168,7 +168,8 @@ def create_web_app(config: Config, storage: Storage, *, webapp_dir: Path = WEBAP
         user = storage.update_user(uid, surgery_date=surgery_date, tz=tz_name, onboarding_step="done") or user
 
         mode = str(body.get("mid_course_mode", "estimate")).strip()
-        today_iso = now_local(user["tz"]).date().isoformat()
+        local_now = now_local(user["tz"])
+        today_iso = local_now.date().isoformat()
         day = recovery_day(surgery_date, today_iso)
         if day > 1 and mode in ("estimate", "zero"):
             for spec in MEDICATIONS:
@@ -176,6 +177,32 @@ def create_web_app(config: Config, storage: Storage, *, webapp_dir: Path = WEBAP
                     continue
                 offset = scheduled_oral_doses_before_day(spec, day, spec.default_duration_days) if mode == "estimate" else 0
                 storage.set_med_override(uid, spec.med_id, taken_offset=offset)
+
+        # Default to assuming earlier doses today were already taken (no false missed alerts).
+        earlier_mode = str(body.get("earlier_today_mode", "taken")).strip()
+        if earlier_mode in ("taken", "fresh"):
+            cutoff_min = local_now.hour * 60 + local_now.minute - 15
+            now_ts = int(time.time())
+            sched = build_daily_schedule(
+                user=user,
+                overrides=storage.get_overrides(uid),
+                anchor_row=storage.get_anchor(uid, today_iso),
+                day_logs=storage.get_day_logs(uid, today_iso),
+                cumulative_counts=storage.get_cumulative_counts(uid),
+                target_date=today_iso,
+            )
+            for sess in sched.drop_sessions:
+                if sess.nominal_min < cutoff_min:
+                    storage.mark_notified(uid, today_iso, f"session:{sess.session_key}")
+                    if earlier_mode == "taken":
+                        for item in sess.items:
+                            if item.status == "pending":
+                                storage.log_dose(uid, today_iso, item.med_id, item.slot_index, item.nominal_min, "taken", actual_ts=now_ts, record_undo=False)
+            for tab in sched.tablet_events:
+                if tab.nominal_min < cutoff_min:
+                    storage.mark_notified(uid, today_iso, f"tablet:{tab.med_id}:{tab.slot_index}:{tab.nominal_min}")
+                    if earlier_mode == "taken" and tab.status == "pending":
+                        storage.log_dose(uid, today_iso, tab.med_id, tab.slot_index, tab.nominal_min, "taken", actual_ts=now_ts, record_undo=False)
 
         return web.json_response(_build_state_payload(storage, user))
 

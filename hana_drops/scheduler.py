@@ -157,6 +157,7 @@ async def run_scheduler_tick(
                 continue
 
             stale_items: list[str] = []
+            joined_ts = int(user.get("created_at") or 0)
 
             # Drop sessions
             for session in schedule.drop_sessions:
@@ -167,6 +168,10 @@ async def run_scheduler_tick(
                     continue
                 event_key = f"session:{session.session_key}"
                 if storage.was_notified(uid, svc_date, event_key):
+                    continue
+                # Never nag about or mark "missed" any dose scheduled before the user joined.
+                if joined_ts and due_ts < joined_ts - 60:
+                    storage.mark_notified(uid, svc_date, event_key)
                     continue
                 if ts - due_ts > missed_grace_min * 60:
                     if storage.mark_notified(uid, svc_date, event_key):
@@ -188,6 +193,9 @@ async def run_scheduler_tick(
                     continue
                 event_key = f"tablet:{tab.med_id}:{tab.slot_index}:{tab.nominal_min}"
                 if storage.was_notified(uid, svc_date, event_key):
+                    continue
+                if joined_ts and due_ts < joined_ts - 60:
+                    storage.mark_notified(uid, svc_date, event_key)
                     continue
                 if ts - due_ts > missed_grace_min * 60:
                     if storage.mark_notified(uid, svc_date, event_key):

@@ -59,11 +59,16 @@ async def test_webapp_api_full_flow_and_isolation(tmp_path: Path):
         assert r.status == 200
         assert (await r.json())["needs_onboarding"] is True
 
-        # Onboard user 1 today and user 2 two days ago
-        r = await client.post("/api/onboarding", headers=h1, json={"surgery_date": "2026-12-29", "tz": "Asia/Kolkata"})
+        # Onboard user 1 today with fresh earlier-today mode, and user 2 two days ago (default earlier_today_mode='taken')
+        r = await client.post(
+            "/api/onboarding",
+            headers=h1,
+            json={"surgery_date": "2026-12-29", "tz": "Asia/Kolkata", "earlier_today_mode": "fresh"},
+        )
         assert r.status == 200
         s1 = await r.json()
         assert s1["needs_onboarding"] is False
+        assert s1["progress"]["taken"] == 0
 
         r = await client.post(
             "/api/onboarding",

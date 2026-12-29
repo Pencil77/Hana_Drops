@@ -264,6 +264,13 @@
             <option value="zero">Start all tablet counts fresh (0 taken)</option>
           </select>
         </div>
+        <div class="field-group">
+          <label class="field-label" for="onb-earlier">Earlier today (morning up to now):</label>
+          <select id="onb-earlier" class="input">
+            <option value="taken">Already used — mark earlier today taken (Recommended)</option>
+            <option value="fresh">Start fresh from now (ignore past)</option>
+          </select>
+        </div>
         <div class="btn-row">
           <button type="button" class="btn btn-primary" id="onb-save">Start My Recovery Plan</button>
         </div>
@@ -276,6 +283,7 @@
           surgery_date: $("onb-date").value,
           tz: state.user.tz || "Asia/Kolkata",
           mid_course_mode: $("onb-mid").value,
+          earlier_today_mode: $("onb-earlier").value,
         });
         el.classList.add("hidden");
         renderAll();
