@@ -174,6 +174,49 @@ def format_min(minutes: int, *, include_next_day: bool = True) -> str:
     return base
 
 
+def classify_slot_time(nominal_min: int, now_min: int, *, grace_min: int = 30, ahead_min: int = 15) -> str:
+    """Classify a dose time relative to user's current local clock.
+
+    Returns 'due_now', 'upcoming', or 'earlier'.
+    """
+    if (now_min - grace_min) <= nominal_min <= (now_min + ahead_min):
+        return "due_now"
+    if nominal_min > (now_min + ahead_min):
+        return "upcoming"
+    return "earlier"
+
+
+def pick_current_drop_session(
+    sessions: tuple[DropSession, ...],
+    now_min: int,
+    *,
+    grace_min: int = 30,
+) -> tuple[DropSession | None, str, list[DropSession]]:
+    """Return (focus_session, status_label, earlier_unlogged_sessions).
+
+    Prioritizes a session due right now, then the next upcoming session today.
+    Never jumps back to morning 09:00 while current/upcoming doses remain.
+    """
+    pending = [s for s in sessions if not s.all_done]
+    due_now = [s for s in pending if classify_slot_time(s.nominal_min, now_min, grace_min=grace_min) == "due_now"]
+    upcoming = [s for s in pending if classify_slot_time(s.nominal_min, now_min, grace_min=grace_min) == "upcoming"]
+    earlier = [s for s in pending if classify_slot_time(s.nominal_min, now_min, grace_min=grace_min) == "earlier"]
+    if due_now:
+        return due_now[0], "due_now", earlier
+    if upcoming:
+        return upcoming[0], "upcoming", earlier
+    if earlier:
+        return earlier[-1], "earlier", earlier[:-1]
+    return None, "done", []
+
+
+def tz_short_label(tz_name: str, now_dt: datetime | None = None) -> str:
+    if tz_name == "Asia/Kolkata":
+        return "IST"
+    dt = now_dt or now_local(tz_name)
+    return dt.tzname() or tz_name
+
+
 def compressed_span_for_start(start_min: int) -> int:
     """Compress window to end at 23:55 when start_min + 12h crosses midnight."""
     span = LATEST_COMPRESSED_END_MIN - start_min

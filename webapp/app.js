@@ -301,21 +301,62 @@
     timerHandle = setInterval(updateClock, 1000);
   }
 
+  function slotRelation(nominalMin, nowMin) {
+    if (nominalMin >= nowMin - 30 && nominalMin <= nowMin + 15) return "due_now";
+    if (nominalMin > nowMin + 15) return "upcoming";
+    return "earlier";
+  }
+
+  function formatEta(deltaMin) {
+    if (deltaMin <= 0) return "now";
+    if (deltaMin < 60) return `in ${deltaMin}m`;
+    const h = Math.floor(deltaMin / 60);
+    const m = deltaMin % 60;
+    return m ? `in ${h}h ${m}m` : `in ${h}h`;
+  }
+
   function renderToday() {
     const el = $("view-today");
     const prog = state.progress;
     const pct = prog.total ? Math.round((prog.taken / prog.total) * 100) : 0;
     const activeOral = state.summaries.filter((s) => s.kind !== "drop" && !s.completed_course);
-    const nextSess = state.drop_sessions.find((s) => !s.all_done);
-    const nextTab = state.tablet_events.find((t) => t.status === "pending" || t.status === "snoozed");
+    const nowMin = typeof state.now_min === "number" ? state.now_min : (new Date().getHours() * 60 + new Date().getMinutes());
+    const tzLabel = state.tz_label || "IST";
+
+    const pendingSess = state.drop_sessions.filter((s) => !s.all_done);
+    const dueNowSess = pendingSess.filter((s) => slotRelation(s.nominal_min, nowMin) === "due_now");
+    const upcomingSess = pendingSess.filter((s) => slotRelation(s.nominal_min, nowMin) === "upcoming");
+    const earlierSess = pendingSess.filter((s) => slotRelation(s.nominal_min, nowMin) === "earlier");
+
+    let nextSess = null;
+    let focusKind = "done";
+    if (dueNowSess.length) {
+      nextSess = dueNowSess[0];
+      focusKind = "due_now";
+    } else if (upcomingSess.length) {
+      nextSess = upcomingSess[0];
+      focusKind = "upcoming";
+    } else if (earlierSess.length) {
+      nextSess = earlierSess[earlierSess.length - 1];
+      focusKind = "earlier";
+    }
+
+    const pendingTabs = state.tablet_events.filter((t) => t.status === "pending" || t.status === "snoozed");
+    const nextTab = pendingTabs.find((t) => slotRelation(t.nominal_min, nowMin) !== "earlier") || pendingTabs[0];
     const activeGap = (state.active_gap_pings || [])[0];
 
     let heroHtml = "";
     if (nextSess) {
       const nextItem = nextSess.items.find((i) => i.status === "pending" || i.status === "snoozed");
+      const kickerLabel =
+        focusKind === "due_now"
+          ? `Due Now · ${nextSess.nominal_time} ${tzLabel}`
+          : focusKind === "upcoming"
+            ? `Up Next · ${nextSess.nominal_time} ${tzLabel} (${formatEta(nextSess.nominal_min - nowMin)})`
+            : `Latest Unlogged · ${nextSess.nominal_time} ${tzLabel}`;
       heroHtml = `
         <div class="card hero">
-          <p class="card-kicker">Next Drop Session · ${esc(nextSess.nominal_time)}</p>
+          <p class="card-kicker">${esc(kickerLabel)}</p>
           <h2 class="card-title">${esc(nextItem ? nextItem.name : "Done")}</h2>
           <p class="small muted">${esc(nextItem ? `${nextItem.dose_text} · ${nextItem.instruction}` : "")}</p>
           ${activeGap ? `
@@ -371,6 +412,7 @@
         min: s.nominal_min,
         time: s.nominal_time,
         done: s.all_done,
+        rel: slotRelation(s.nominal_min, nowMin),
         kind: "drop",
         title: s.items.map((i) => i.short_name).join(" → "),
         sub: `${s.items.filter((i) => i.status === "taken").length}/${s.items.length} done`,
@@ -380,12 +422,43 @@
         min: t.nominal_min,
         time: t.nominal_time,
         done: t.status === "taken" || t.status === "skipped",
+        rel: slotRelation(t.nominal_min, nowMin),
         kind: "tablet",
         title: t.name,
         sub: `Dose ${t.dose_number}/${t.total_doses} · ${t.remaining_after_done} left after`,
         actionItem: (t.status === "pending" || t.status === "snoozed") ? t : null,
       })),
     ].sort((a, b) => a.min - b.min);
+
+    const nowAndUpcoming = timelineItems.filter((it) => it.rel !== "earlier");
+    const earlierItems = timelineItems.filter((it) => it.rel === "earlier");
+
+    const renderTimelineRow = (it) => {
+      const statusBadge = it.done
+        ? `<span class="badge ok">✓</span>`
+        : it.rel === "due_now"
+          ? `<button type="button" class="chip selected" data-dose="${esc(it.actionItem.med_id)}:${it.actionItem.slot_index}:taken">Now · ✓</button>`
+          : it.rel === "upcoming"
+            ? `<button type="button" class="chip" data-dose="${esc(it.actionItem.med_id)}:${it.actionItem.slot_index}:taken">✓</button>`
+            : `<button type="button" class="chip" data-dose="${esc(it.actionItem.med_id)}:${it.actionItem.slot_index}:taken">Log</button>`;
+      const stateTag = !it.done && it.rel === "due_now"
+        ? ` <span class="badge drop">NOW</span>`
+        : !it.done && it.rel === "upcoming"
+          ? ` <span class="badge">${esc(formatEta(it.min - nowMin))}</span>`
+          : !it.done && it.rel === "earlier"
+            ? ` <span class="badge warn">Earlier</span>`
+            : "";
+      return `
+        <div class="timeline-row ${it.done ? "done" : ""}">
+          <div>
+            <span class="queue-time">${esc(it.time)}</span>
+            <span class="badge ${it.kind}">${it.kind === "drop" ? "💧 Drops" : "💊 Tablet"}</span>${stateTag}
+            <div style="margin-top:4px;font-weight:600">${esc(it.title)}</div>
+            <div class="small muted">${esc(it.sub)}</div>
+          </div>
+          ${statusBadge}
+        </div>`;
+    };
 
     el.innerHTML = `
       ${state.midnight_warning ? `
@@ -410,23 +483,22 @@
       ${heroHtml}
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center">
-          <span class="card-kicker" style="margin:0">Today's Progress</span>
+          <span class="card-kicker" style="margin:0">Now &amp; Upcoming (${esc(state.now_time || "")} ${esc(tzLabel)})</span>
           <span class="small"><b>${prog.taken}/${prog.total}</b> done</span>
         </div>
         <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
         <div style="margin-top:8px">
-          ${timelineItems.map((it) => `
-            <div class="timeline-row ${it.done ? "done" : ""}">
-              <div>
-                <span class="queue-time">${esc(it.time)}</span>
-                <span class="badge ${it.kind}">${it.kind === "drop" ? "💧 Drops" : "💊 Tablet"}</span>
-                <div style="margin-top:4px;font-weight:600">${esc(it.title)}</div>
-                <div class="small muted">${esc(it.sub)}</div>
-              </div>
-              ${it.actionItem ? `<button type="button" class="chip" data-dose="${esc(it.actionItem.med_id)}:${it.actionItem.slot_index}:taken">✓</button>` : `<span class="badge ok">✓</span>`}
-            </div>`).join("")}
+          ${nowAndUpcoming.length ? nowAndUpcoming.map(renderTimelineRow).join("") : `<div class="small muted" style="padding:8px 0">No more scheduled doses left today.</div>`}
         </div>
       </div>
+      ${earlierItems.length ? `
+      <div class="card" style="opacity:0.86">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+          <span class="card-kicker" style="margin:0">Earlier Today (since ${esc(state.anchor.start_time)})</span>
+          <span class="small muted">${earlierItems.filter((i) => !i.done).length} unlogged</span>
+        </div>
+        <div>${earlierItems.map(renderTimelineRow).join("")}</div>
+      </div>` : ""}
     `;
 
     el.querySelectorAll("[data-dose]").forEach((btn) => {
@@ -648,7 +720,8 @@
     $("view-onboarding").classList.add("hidden");
     $("tab-bar").classList.remove("hidden");
     $("wake-pill").classList.remove("hidden");
-    $("header-subtitle").textContent = `Day ${state.recovery_day} · ${state.service_date}`;
+    const clockPart = state.now_time ? ` · ${state.now_time} ${state.tz_label || "IST"}` : "";
+    $("header-subtitle").textContent = `Day ${state.recovery_day}${clockPart}`;
     $("wake-pill-text").textContent = `${state.anchor.start_time}–${state.anchor.end_time}`;
     $("wake-pill").onclick = showWakeSheet;
 

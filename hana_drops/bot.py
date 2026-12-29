@@ -52,9 +52,11 @@ from .schedule_engine import (
     format_min,
     now_local,
     parse_hhmm,
+    pick_current_drop_session,
     recovery_day,
     round_to_5,
     scheduled_oral_doses_before_day,
+    tz_short_label,
 )
 from .storage import Storage
 
@@ -243,12 +245,15 @@ def _shift_confirm_keyboard(
 
 
 def _today_summary_message(
-    schedule: DailySchedule, webapp_url: str
+    schedule: DailySchedule, webapp_url: str, *, tz_name: str = "Asia/Kolkata", now_min: int | None = None
 ) -> tuple[str, InlineKeyboardMarkup]:
     a = schedule.anchor
+    local_now = now_local(tz_name)
+    cur_min = (local_now.hour * 60 + local_now.minute) if now_min is None else now_min
+    tz_label = tz_short_label(tz_name, local_now)
     day_label = f"Day {schedule.recovery_day}" if schedule.recovery_day >= 1 else f"Pre-op (starts {schedule.service_date})"
     lines = [
-        f"<b>Today · {day_label}</b> ({schedule.service_date})",
+        f"<b>Today · {day_label}</b> ({format_min(cur_min, include_next_day=False)} {tz_label})",
         f"🕘 Window: <b>{format_min(a.start_min, include_next_day=False)}–{format_min(a.end_min)}</b>"
         + (f" <i>({a.source})</i>" if a.source != "default" else ""),
         f"📊 Progress: <b>{schedule.taken_today}/{schedule.total_today}</b> done"
@@ -257,13 +262,24 @@ def _today_summary_message(
     if schedule.midnight_warning:
         lines.append("<i>⚠ Window runs past midnight — tap Compress in /wake if sleeping earlier.</i>")
 
-    next_session = next((s for s in schedule.drop_sessions if not s.all_done), None)
-    if next_session:
-        names = " → ".join(i.short_name for i in next_session.items if i.status in ("pending", "snoozed"))
+    focus, focus_kind, earlier = pick_current_drop_session(schedule.drop_sessions, cur_min)
+    if focus:
+        names = " → ".join(i.short_name for i in focus.items if i.status in ("pending", "snoozed"))
         lines.append("")
-        lines.append(f"💧 Next drop session: <b>{next_session.nominal_time}</b>\n   {html.escape(names)}")
+        if focus_kind == "due_now":
+            lines.append(f"💧 <b>Due now ({focus.nominal_time} {tz_label}):</b>\n   {html.escape(names)}")
+        elif focus_kind == "upcoming":
+            delta = focus.nominal_min - cur_min
+            eta = f"in {delta // 60}h {delta % 60}m" if delta >= 60 else f"in {delta}m"
+            lines.append(f"💧 <b>Up next ({focus.nominal_time} {tz_label} · {eta}):</b>\n   {html.escape(names)}")
+        else:
+            lines.append(f"💧 <b>Latest unlogged ({focus.nominal_time} {tz_label}):</b>\n   {html.escape(names)}")
     elif schedule.drop_sessions:
         lines.append("\n💧 All drop sessions done today!")
+
+    if earlier:
+        span_note = f"{earlier[0].nominal_time}–{earlier[-1].nominal_time}" if len(earlier) > 1 else earlier[0].nominal_time
+        lines.append(f"<i>Earlier today: {len(earlier)} unlogged ({span_note}) — check off in Mini App if taken.</i>")
 
     active_oral = [s for s in schedule.summaries if s.kind != "drop" and not s.completed_course]
     if active_oral:
@@ -407,7 +423,7 @@ def _apply_surgery_date(
         return text, kb
 
     schedule = _build_schedule_for_date(storage, user, today.isoformat())
-    summary_text, summary_kb = _today_summary_message(schedule, webapp_url)
+    summary_text, summary_kb = _today_summary_message(schedule, webapp_url, tz_name=user["tz"])
     return (
         f"✅ Surgery date set to <b>{iso_date}</b> (<b>Day {day}</b>).\n\n"
         f"{summary_text}"
@@ -433,7 +449,7 @@ def build_application(config: Config, storage: Storage) -> Application:
         if user.get("surgery_date") and user.get("onboarding_step") == "done":
             today_iso = now_local(user["tz"]).date().isoformat()
             schedule = _build_schedule_for_date(storage, user, today_iso)
-            text, kb = _today_summary_message(schedule, config.webapp_url)
+            text, kb = _today_summary_message(schedule, config.webapp_url, tz_name=user["tz"])
             await msg.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
             return
 
@@ -463,7 +479,7 @@ def build_application(config: Config, storage: Storage) -> Application:
             return
         today_iso = now_local(user["tz"]).date().isoformat()
         schedule = _build_schedule_for_date(storage, user, today_iso)
-        text, kb = _today_summary_message(schedule, config.webapp_url)
+        text, kb = _today_summary_message(schedule, config.webapp_url, tz_name=user["tz"])
         await msg.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
 
     async def cmd_wake(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -694,7 +710,7 @@ def build_application(config: Config, storage: Storage) -> Application:
                     offset = scheduled_oral_doses_before_day(spec, day, dur) if mode == "est" else 0
                     storage.set_med_override(uid, spec.med_id, taken_offset=offset)
                 schedule = _build_schedule_for_date(storage, user, today_iso)
-                text, kb = _today_summary_message(schedule, config.webapp_url)
+                text, kb = _today_summary_message(schedule, config.webapp_url, tz_name=user["tz"])
                 await q.answer("Counts initialized!")
                 await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
                 return

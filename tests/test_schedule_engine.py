@@ -8,6 +8,7 @@ from hana_drops.schedule_engine import (
     compute_slots,
     compute_summaries,
     format_min,
+    pick_current_drop_session,
     total_prescribed_doses,
 )
 
@@ -174,3 +175,23 @@ def test_midday_reanchor_preserves_taken_slot_and_tablet_skip_count():
     sums = compute_summaries("2026-12-21", "2026-12-23", {"limcee": {"taken_offset": 2}}, {"limcee": {"taken": 1}})
     lm = next(s for s in sums if s.med_id == "limcee")
     assert lm.remaining == 12
+
+
+def test_current_ist_time_distinguishes_earlier_vs_due_now_vs_upcoming():
+    u = _user("2026-12-21")
+    sched = build_daily_schedule(u, {}, None, {}, {}, "2026-12-29")  # Day 9
+    # At 17:07 IST (1027 min), 17:00 FLURISONE is due_now (NOT morning 09:00!)
+    focus, kind, earlier = pick_current_drop_session(sched.drop_sessions, 17 * 60 + 7)
+    assert focus is not None
+    assert kind == "due_now"
+    assert focus.nominal_time == "17:00"
+    assert len(earlier) >= 4
+    assert earlier[0].nominal_time == "09:00"
+
+    # At 17:40 IST (after 17:00 window), focus moves to 18:35 upcoming
+    focus2, kind2, earlier2 = pick_current_drop_session(sched.drop_sessions, 17 * 60 + 40)
+    assert focus2 is not None
+    assert kind2 == "upcoming"
+    assert focus2.nominal_time == "18:35"
+    assert any(s.nominal_time == "17:00" for s in earlier2)
+

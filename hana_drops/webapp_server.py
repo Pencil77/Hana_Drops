@@ -32,6 +32,7 @@ from .schedule_engine import (
     round_to_5,
     scheduled_oral_doses_before_day,
     serialize_daily_schedule,
+    tz_short_label,
 )
 from .storage import Storage
 
@@ -93,6 +94,10 @@ def _build_state_payload(storage: Storage, user: dict[str, Any], target_date: st
     payload = serialize_daily_schedule(schedule, user)
     payload["needs_onboarding"] = False
     payload["now_ts"] = int(time.time())
+    payload["now_min"] = local_now.hour * 60 + local_now.minute
+    payload["now_time"] = format_min(local_now.hour * 60 + local_now.minute, include_next_day=False)
+    payload["tz_label"] = tz_short_label(user["tz"], local_now)
+    payload["is_today"] = svc_date == local_now.date().isoformat()
     payload["active_gap_pings"] = storage.get_active_gap_pings(uid, svc_date)
     return payload
 
