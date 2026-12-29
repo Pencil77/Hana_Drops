@@ -1,5 +1,6 @@
-// Permanent HTTPS reverse proxy for the Hana Drops Telegram Mini App.
-// Forwards requests to the live cloudflared quick-tunnel URL stored in HANA_KV.
+// Permanent HTTPS entrypoint for the Hana Drops Telegram Mini App.
+// Preserves Telegram #tgWebAppData hash fragments across tunnel rotations using
+// a zero-glare trampoline on GET / and 302 redirects for direct paths.
 
 const UPSTREAM_KEY = "upstream_url";
 const TUNNEL_RE = /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/;
@@ -21,7 +22,10 @@ export default {
 
     if (url.pathname === "/proxy-health") {
       const upstream = await env.HANA_KV.get(UPSTREAM_KEY);
-      return Response.json({ ok: true, has_upstream: Boolean(upstream) });
+      return Response.json(
+        { ok: true, has_upstream: Boolean(upstream && TUNNEL_RE.test(upstream)) },
+        { headers: { "Cache-Control": "no-store" } }
+      );
     }
 
     if (url.pathname === "/__tunnel/register" && request.method === "POST") {
@@ -52,33 +56,42 @@ export default {
       );
     }
 
+    // For GET /, serve a tiny Comfort Dark trampoline that explicitly forwards
+    // query strings and Telegram's #tgWebAppData hash fragment into the live tunnel.
+    if (url.pathname === "/" && request.method === "GET") {
+      const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Hana Drops</title>
+  <style>body{margin:0;background:#0E1318;color:#93A6B8;font:16px system-ui,sans-serif;display:grid;place-items:center;min-height:100vh}</style>
+</head>
+<body>
+  <p>Opening Hana Drops…</p>
+  <script>
+    const base = ${JSON.stringify(upstreamBase)};
+    window.location.replace(base + "/" + window.location.search + window.location.hash);
+  </script>
+</body>
+</html>`;
+      return new Response(html, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
+          "Referrer-Policy": "no-referrer",
+        },
+      });
+    }
+
     const target = `${upstreamBase}${url.pathname}${url.search}`;
-    const fwdHeaders = new Headers(request.headers);
-    fwdHeaders.delete("host");
-    fwdHeaders.delete("cf-connecting-ip");
-    fwdHeaders.set("X-Forwarded-Proto", "https");
-
-    const init = {
-      method: request.method,
-      headers: fwdHeaders,
-      redirect: "manual",
-    };
-    if (request.method !== "GET" && request.method !== "HEAD") {
-      init.body = request.body;
-    }
-
-    try {
-      const resp = await fetch(target, init);
-      const outHeaders = new Headers(resp.headers);
-      if (url.pathname.startsWith("/api/")) {
-        outHeaders.set("Cache-Control", "no-store");
-      }
-      return new Response(resp.body, { status: resp.status, headers: outHeaders });
-    } catch {
-      return new Response(
-        JSON.stringify({ status: "unavailable", message: "Hana Drops tunnel is temporarily unreachable." }),
-        { status: 502, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } }
-      );
-    }
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: target,
+        "Cache-Control": "no-store",
+      },
+    });
   },
 };
