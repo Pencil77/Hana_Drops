@@ -1,0 +1,259 @@
+"""Background reminder scheduler with restart-safe idempotency and catch-up grouping."""
+
+from __future__ import annotations
+
+import asyncio
+import html
+import logging
+import time
+from datetime import timedelta
+from typing import Any
+
+from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.constants import ParseMode
+from telegram.error import Forbidden, TelegramError
+
+from .bot import (
+    MED_TO_CODE,
+    _date_code,
+    format_session_card,
+    format_tablet_card,
+)
+from .ground_truth import MED_BY_ID
+from .schedule_engine import (
+    build_daily_schedule,
+    local_ts_for_service_min,
+    now_local,
+)
+from .storage import Storage
+
+log = logging.getLogger(__name__)
+
+
+async def _safe_send(
+    bot: Bot,
+    user_id: int,
+    text: str,
+    reply_markup: InlineKeyboardMarkup | None = None,
+) -> int | None:
+    try:
+        msg = await bot.send_message(
+            chat_id=user_id,
+            text=text,
+            parse_mode=ParseMode.HTML,
+            reply_markup=reply_markup,
+        )
+        return msg.message_id
+    except Forbidden:
+        log.info("User %s blocked bot; skipping send.", user_id)
+        return None
+    except TelegramError as exc:
+        log.warning("Telegram send error for user %s: %s", user_id, exc)
+        return None
+
+
+async def run_scheduler_tick(
+    bot: Bot,
+    storage: Storage,
+    *,
+    missed_grace_min: int = 45,
+    now_ts: int | None = None,
+    webapp_url: str = "",
+) -> int:
+    """Process one scheduling tick across all active users. Returns messages sent."""
+    ts = int(time.time()) if now_ts is None else now_ts
+    sent_count = 0
+
+    # 1. Step-by-step 5-minute follow-up pings (from multi-drop sessions).
+    for gp in storage.list_due_gap_pings(ts):
+        uid = int(gp["user_id"])
+        svc_date = gp["service_date"]
+        med_id = gp["next_med_id"]
+        slot_idx = int(gp["next_slot_index"])
+        session_key = gp["session_key"]
+        storage.mark_gap_ping_sent(uid, svc_date, session_key, med_id)
+
+        user = storage.get_user(uid)
+        if not user or user.get("paused"):
+            continue
+        day_logs = storage.get_day_logs(uid, svc_date)
+        existing = day_logs.get((med_id, slot_idx))
+        if existing and existing.get("status") in ("taken", "skipped"):
+            continue
+
+        spec = MED_BY_ID[med_id]
+        extra = f"\n<i>{html.escape(spec.instruction)}</i>" if spec.instruction else ""
+        dc = _date_code(svc_date)
+        mc = MED_TO_CODE[med_id]
+        kb = InlineKeyboardMarkup([[
+            InlineKeyboardButton(f"✅ Done {spec.short_name}", callback_data=f"d:t:{dc}:{mc}:{slot_idx}"),
+            InlineKeyboardButton("⏰ +15m", callback_data=f"d:z:{dc}:{mc}:{slot_idx}"),
+            InlineKeyboardButton("⏭ Skip", callback_data=f"d:s:{dc}:{mc}:{slot_idx}"),
+        ]])
+        msg_id = await _safe_send(
+            bot,
+            uid,
+            f"💧 <b>Ready for {html.escape(spec.name)}</b> — {html.escape(spec.dose_text)}{extra}",
+            reply_markup=kb,
+        )
+        if msg_id is not None:
+            sent_count += 1
+
+    # 2. Snooze (+15m) follow-ups.
+    for row in storage.list_due_snoozes(ts):
+        uid = int(row["user_id"])
+        storage.clear_snooze_trigger(int(row["id"]))
+        user = storage.get_user(uid)
+        if not user or user.get("paused"):
+            continue
+        med_id = row["med_id"]
+        slot_idx = int(row["slot_index"])
+        svc_date = row["service_date"]
+        spec = MED_BY_ID[med_id]
+        dc = _date_code(svc_date)
+        mc = MED_TO_CODE[med_id]
+        icon = "💧" if spec.kind == "drop" else "💊"
+        kb = InlineKeyboardMarkup([[
+            InlineKeyboardButton(f"✅ Done {spec.short_name}", callback_data=f"d:t:{dc}:{mc}:{slot_idx}"),
+            InlineKeyboardButton("⏰ +15m", callback_data=f"d:z:{dc}:{mc}:{slot_idx}"),
+            InlineKeyboardButton("⏭ Skip", callback_data=f"d:s:{dc}:{mc}:{slot_idx}"),
+        ]])
+        msg_id = await _safe_send(
+            bot,
+            uid,
+            f"{icon} <b>Snooze reminder:</b> {html.escape(spec.name)} — {html.escape(spec.dose_text)}",
+            reply_markup=kb,
+        )
+        if msg_id is not None:
+            sent_count += 1
+
+    # 3. Scheduled sessions, tablets, and daily care milestones.
+    for user in storage.list_active_users():
+        uid = int(user["user_id"])
+        tz_name = user["tz"]
+        from datetime import datetime, timezone
+        local_dt = now_local(tz_name, datetime.fromtimestamp(ts, tz=timezone.utc))
+        today = local_dt.date()
+        # Check yesterday too in case yesterday's anchor crossed midnight (e.g. 14:00 -> 02:00).
+        candidate_dates = [(today - timedelta(days=1)).isoformat(), today.isoformat()]
+        overrides = storage.get_overrides(uid)
+        cum_counts = storage.get_cumulative_counts(uid)
+
+        for svc_date in candidate_dates:
+            anchor_row = storage.get_anchor(uid, svc_date)
+            if svc_date != today.isoformat():
+                if not anchor_row or (int(anchor_row["start_min"]) + int(anchor_row["span_min"])) <= 1440:
+                    continue
+
+            schedule = build_daily_schedule(
+                user=user,
+                overrides=overrides,
+                anchor_row=anchor_row,
+                day_logs=storage.get_day_logs(uid, svc_date),
+                cumulative_counts=cum_counts,
+                target_date=svc_date,
+            )
+            if schedule.recovery_day < 1:
+                continue
+
+            stale_items: list[str] = []
+
+            # Drop sessions
+            for session in schedule.drop_sessions:
+                if session.all_done:
+                    continue
+                due_ts = local_ts_for_service_min(svc_date, session.nominal_min, tz_name)
+                if ts < due_ts:
+                    continue
+                event_key = f"session:{session.session_key}"
+                if storage.was_notified(uid, svc_date, event_key):
+                    continue
+                if ts - due_ts > missed_grace_min * 60:
+                    if storage.mark_notified(uid, svc_date, event_key):
+                        stale_items.append(f"💧 {session.nominal_time} drops")
+                    continue
+                if storage.mark_notified(uid, svc_date, event_key):
+                    text, kb = format_session_card(session, int(user["drop_gap_min"]))
+                    msg_id = await _safe_send(bot, uid, text, reply_markup=kb)
+                    if msg_id is not None:
+                        sent_count += 1
+
+            # Tablets & capsules
+            summary_by_id = {s.med_id: s for s in schedule.summaries}
+            for tab in schedule.tablet_events:
+                if tab.status in ("taken", "skipped"):
+                    continue
+                due_ts = local_ts_for_service_min(svc_date, tab.nominal_min, tz_name)
+                if ts < due_ts:
+                    continue
+                event_key = f"tablet:{tab.med_id}:{tab.slot_index}:{tab.nominal_min}"
+                if storage.was_notified(uid, svc_date, event_key):
+                    continue
+                if ts - due_ts > missed_grace_min * 60:
+                    if storage.mark_notified(uid, svc_date, event_key):
+                        stale_items.append(f"💊 {tab.short_name}")
+                    continue
+                if storage.mark_notified(uid, svc_date, event_key):
+                    rem = summary_by_id[tab.med_id].remaining if tab.med_id in summary_by_id else None
+                    text, kb = format_tablet_card(tab, rem)
+                    msg_id = await _safe_send(bot, uid, text, reply_markup=kb)
+                    if msg_id is not None:
+                        sent_count += 1
+
+            # One compact catch-up card instead of spamming multiple overdue reminders.
+            if stale_items:
+                dc = _date_code(svc_date)
+                kb = InlineKeyboardMarkup([[
+                    InlineKeyboardButton("🌅 Shift Wake", callback_data=f"wk:{dc}"),
+                ]])
+                msg_id = await _safe_send(
+                    bot,
+                    uid,
+                    "⏰ <b>Missed window catch-up</b>\n"
+                    f"Skipped alerts for: {', '.join(html.escape(x) for x in stale_items)}.\n"
+                    "Tap /today to check off any doses or shift your wake window.",
+                    reply_markup=kb,
+                )
+                if msg_id is not None:
+                    sent_count += 1
+
+            # Gentle once-daily milestone tip at anchor start (only on today).
+            if svc_date == today.isoformat() and schedule.care_milestones:
+                due_ts = local_ts_for_service_min(svc_date, schedule.anchor.start_min, tz_name)
+                if ts >= due_ts:
+                    for milestone in schedule.care_milestones:
+                        ev_key = f"care:{milestone.key}"
+                        if storage.mark_notified(uid, svc_date, ev_key):
+                            msg_id = await _safe_send(
+                                bot,
+                                uid,
+                                f"🩺 <b>{html.escape(milestone.title)}</b>\n{html.escape(milestone.body)}",
+                            )
+                            if msg_id is not None:
+                                sent_count += 1
+
+    return sent_count
+
+
+async def scheduler_loop(
+    bot: Bot,
+    storage: Storage,
+    interval_sec: float = 15.0,
+    missed_grace_min: int = 45,
+    webapp_url: str = "",
+) -> None:
+    log.info("Scheduler loop started (interval=%.1fs, grace=%dm)", interval_sec, missed_grace_min)
+    while True:
+        try:
+            await run_scheduler_tick(
+                bot,
+                storage,
+                missed_grace_min=missed_grace_min,
+                webapp_url=webapp_url,
+            )
+        except asyncio.CancelledError:
+            log.info("Scheduler loop cancelled.")
+            raise
+        except Exception:
+            log.exception("Unexpected error in scheduler tick")
+        await asyncio.sleep(interval_sec)

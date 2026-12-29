@@ -1,0 +1,9 @@
+name = "hana-drops"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+# KV namespace binding ID is filled during deployment (non-secret identifier).
+# Secret TUNNEL_REG_SECRET is injected via `wrangler secret put` or Cloudflare API.
+[[kv_namespaces]]
+binding = "HANA_KV"
+id = "6c89fe16934d4480b10f72a00b7ddb2a"

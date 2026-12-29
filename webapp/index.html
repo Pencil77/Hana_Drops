@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en" data-theme="comfort_dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Hana Drops</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="top-bar">
+      <div class="brand-group">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <div>
+          <h1 class="brand-title">Hana Drops</h1>
+          <p id="header-subtitle" class="brand-sub">Loading…</p>
+        </div>
+      </div>
+      <button id="wake-pill" class="wake-pill hidden" type="button" aria-label="Change today's wake window">
+        <span id="wake-pill-text">09:00–21:00</span>
+      </button>
+    </header>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <main id="content" class="content">
+      <section id="view-onboarding" class="view hidden"></section>
+      <section id="view-today" class="view hidden"></section>
+      <section id="view-course" class="view hidden"></section>
+      <section id="view-care" class="view hidden"></section>
+      <section id="view-settings" class="view hidden"></section>
+    </main>
+
+    <!-- Bottom sheet for Wake Shift & Late-Drop Shift Confirmation -->
+    <div id="sheet-backdrop" class="sheet-backdrop hidden">
+      <div id="sheet-panel" class="sheet-panel" role="dialog" aria-modal="true"></div>
+    </div>
+
+    <nav id="tab-bar" class="tab-bar hidden" aria-label="Primary navigation">
+      <button class="tab-btn active" data-tab="today" type="button">
+        <span class="tab-icon" aria-hidden="true">💧</span>
+        <span class="tab-label">Today</span>
+      </button>
+      <button class="tab-btn" data-tab="course" type="button">
+        <span class="tab-icon" aria-hidden="true">🗓</span>
+        <span class="tab-label">Course</span>
+      </button>
+      <button class="tab-btn" data-tab="care" type="button">
+        <span class="tab-icon" aria-hidden="true">🩺</span>
+        <span class="tab-label">Care</span>
+      </button>
+      <button class="tab-btn" data-tab="settings" type="button">
+        <span class="tab-icon" aria-hidden="true">⚙️</span>
+        <span class="tab-label">Settings</span>
+      </button>
+    </nav>
+  </div>
+  <script src="/assets/app.js"></script>
+</body>
+</html>
