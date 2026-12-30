@@ -52,6 +52,29 @@ async def test_scheduler_idempotent_gap_ping_snooze_and_catchup(tmp_path: Path):
     assert "Shower Allowed" in u202_msgs
     assert "BIODEE 60K" in u101_msgs
 
+    # Eyes-closed "open your eyes" ping fires for EVERY drop (including last drop with no next_med_id).
+    st.schedule_eye_open_ping(
+        101, "2026-12-21", "vigamox", 0,
+        hold_until_ts=t_0900 + 7,
+        due_ts=t_0900 + 7 + 180,
+        next_med_id="flurisone",
+        next_due_ts=t_0900 + 7 + 300,
+    )
+    assert await run_scheduler_tick(bot, st, now_ts=t_0900 + 100) == 0
+    assert await run_scheduler_tick(bot, st, now_ts=t_0900 + 190) == 1
+    assert "open your eyes now" in bot.sent[-1][1]
+    assert "FLURISONE" in bot.sent[-1][1]
+    assert await run_scheduler_tick(bot, st, now_ts=t_0900 + 195) == 0
+
+    st.schedule_eye_open_ping(
+        101, "2026-12-21", "trehalube", 0,
+        hold_until_ts=t_0900 + 7,
+        due_ts=t_0900 + 7 + 180,
+    )
+    assert await run_scheduler_tick(bot, st, now_ts=t_0900 + 190) == 1
+    assert "open your eyes now" in bot.sent[-1][1]
+    assert "Trehalube" in bot.sent[-1][1]
+
     # Schedule a 5-min gap ping and verify it fires at due_ts only once
     st.schedule_gap_ping(101, "2026-12-21", "0900", "flurisone", 0, t_0900 + 300)
     assert await run_scheduler_tick(bot, st, now_ts=t_0900 + 200) == 0

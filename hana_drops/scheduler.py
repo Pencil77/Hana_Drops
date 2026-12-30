@@ -64,7 +64,40 @@ async def run_scheduler_tick(
     ts = int(time.time()) if now_ts is None else now_ts
     sent_count = 0
 
-    # 1. Step-by-step 5-minute follow-up pings (from multi-drop sessions).
+    # 0. "You can open your eyes now!" pings (after hold buffer + eyes-closed timer).
+    for ep in storage.list_due_eye_pings(ts):
+        uid = int(ep["user_id"])
+        svc_date = ep["service_date"]
+        med_id = ep["med_id"]
+        slot_idx = int(ep["slot_index"])
+        storage.mark_eye_ping_sent(uid, svc_date, med_id, slot_idx)
+
+        user = storage.get_user(uid)
+        if not user or user.get("paused"):
+            continue
+        spec = MED_BY_ID[med_id]
+        eye_min = int(user.get("eye_close_min", 3))
+        next_line = ""
+        nxt_id = ep.get("next_med_id")
+        nxt_due = ep.get("next_due_ts")
+        if nxt_id and nxt_id in MED_BY_ID and nxt_due:
+            rem_sec = max(0, int(nxt_due) - ts)
+            nxt_name = html.escape(MED_BY_ID[nxt_id].short_name)
+            if rem_sec <= 15:
+                next_line = f"\n💧 <b>{nxt_name}</b> is ready now."
+            else:
+                rem_min = max(1, round(rem_sec / 60))
+                next_line = f"\n⏳ Next drop (<b>{nxt_name}</b>) in ~{rem_min} min."
+        msg_id = await _safe_send(
+            bot,
+            uid,
+            f"👀 <b>You can open your eyes now!</b>\n"
+            f"<i>Finished {html.escape(spec.short_name)} — {eye_min} min rest done.</i>{next_line}",
+        )
+        if msg_id is not None:
+            sent_count += 1
+
+    # 1. Step-by-step next-drop follow-up pings (from multi-drop sessions).
     for gp in storage.list_due_gap_pings(ts):
         uid = int(gp["user_id"])
         svc_date = gp["service_date"]
@@ -86,7 +119,7 @@ async def run_scheduler_tick(
         dc = _date_code(svc_date)
         mc = MED_TO_CODE[med_id]
         kb = InlineKeyboardMarkup([[
-            InlineKeyboardButton(f"✅ Done {spec.short_name}", callback_data=f"d:t:{dc}:{mc}:{slot_idx}"),
+            InlineKeyboardButton(f"💧 Taking {spec.short_name}", callback_data=f"d:t:{dc}:{mc}:{slot_idx}"),
             InlineKeyboardButton("⏰ Postpone", callback_data=f"d:p:{dc}:{mc}:{slot_idx}"),
             InlineKeyboardButton("⏭ Skip", callback_data=f"d:s:{dc}:{mc}:{slot_idx}"),
         ]])
@@ -114,7 +147,7 @@ async def run_scheduler_tick(
         mc = MED_TO_CODE[med_id]
         icon = "💧" if spec.kind == "drop" else "💊"
         kb = InlineKeyboardMarkup([[
-            InlineKeyboardButton(f"✅ Done {spec.short_name}", callback_data=f"d:t:{dc}:{mc}:{slot_idx}"),
+            InlineKeyboardButton(f"💧 Taking {spec.short_name}", callback_data=f"d:t:{dc}:{mc}:{slot_idx}"),
             InlineKeyboardButton("⏰ Postpone", callback_data=f"d:p:{dc}:{mc}:{slot_idx}"),
             InlineKeyboardButton("⏭ Skip", callback_data=f"d:s:{dc}:{mc}:{slot_idx}"),
         ]])

@@ -98,16 +98,25 @@ async def test_webapp_api_full_flow_and_isolation(tmp_path: Path):
         assert d1["progress"]["taken"] == 1
         assert len(d1["active_gap_pings"]) == 1
         assert d1["active_gap_pings"][0]["next_med_id"] == "flurisone"
+        assert len(d1["active_eye_pings"]) == 1
+        assert d1["active_eye_pings"][0]["med_id"] == "vigamox"
+        assert d1["active_eye_pings"][0]["due_ts"] - d1["active_eye_pings"][0]["hold_until_ts"] == 180
 
-        # Override Cequa duration for user 1 to 180d & theme to soft_light
+        # Override Cequa duration for user 1 to 180d & customize hold/eyes-closed timers & theme
         r = await client.post("/api/med-override", headers=h1, json={"med_id": "cequa", "duration_days": 180})
         assert r.status == 200
         cequa = next(m for m in (await r.json())["summaries"] if m["med_id"] == "cequa")
         assert cequa["duration_days"] == 180
 
-        r = await client.post("/api/settings", headers=h1, json={"theme_mode": "soft_light", "large_text": True})
+        r = await client.post(
+            "/api/settings",
+            headers=h1,
+            json={"theme_mode": "soft_light", "large_text": True, "drop_hold_sec": 10, "eye_close_min": 4},
+        )
         assert r.status == 200
         u1 = (await r.json())["user"]
         assert u1["theme_mode"] == "soft_light"
         assert u1["large_text"] is True
+        assert u1["drop_hold_sec"] == 10
+        assert u1["eye_close_min"] == 4
     st.close()

@@ -766,6 +766,8 @@ def serialize_daily_schedule(schedule: DailySchedule, user: dict[str, Any]) -> d
             "default_start_time": format_min(int(user["default_start_min"]), include_next_day=False),
             "span_min": int(user["span_min"]),
             "drop_gap_min": int(user["drop_gap_min"]),
+            "drop_hold_sec": int(user.get("drop_hold_sec", 7)),
+            "eye_close_min": int(user.get("eye_close_min", 3)),
             "step_gap_pings": bool(user["step_gap_pings"]),
             "theme_mode": user["theme_mode"],
             "large_text": bool(user["large_text"]),

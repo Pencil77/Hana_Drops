@@ -17,7 +17,7 @@ class Config:
     host: str
     port: int
     default_tz: str
-    scheduler_interval_sec: float = 15.0
+    scheduler_interval_sec: float = 5.0
     missed_grace_min: int = 45
     init_data_max_age_sec: int = 86400
     tunnel_reg_secret: str = ""

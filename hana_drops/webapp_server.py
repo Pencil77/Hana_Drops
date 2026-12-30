@@ -99,6 +99,7 @@ def _build_state_payload(storage: Storage, user: dict[str, Any], target_date: st
     payload["tz_label"] = tz_short_label(user["tz"], local_now)
     payload["is_today"] = svc_date == local_now.date().isoformat()
     payload["active_gap_pings"] = storage.get_active_gap_pings(uid, svc_date)
+    payload["active_eye_pings"] = storage.get_active_eye_pings(uid, svc_date)
     return payload
 
 
@@ -315,8 +316,8 @@ def create_web_app(config: Config, storage: Storage, *, webapp_dir: Path = WEBAP
         else:
             raise web.HTTPBadRequest(text="action must be taken, skipped, snooze, or undo")
 
-        # Schedule step-by-step 5-min gap ping for next drop in same session.
-        if action in ("taken", "skipped") and owning_sess and int(user["step_gap_pings"]):
+        # Schedule eyes-closed "open eyes" ping (for EVERY drop) + next-drop gap ping if another drop remains.
+        if action in ("taken", "skipped") and owning_sess:
             after_sched = build_daily_schedule(
                 user=user,
                 overrides=storage.get_overrides(uid),
@@ -328,9 +329,26 @@ def create_web_app(config: Config, storage: Storage, *, webapp_dir: Path = WEBAP
             updated_sess = next(
                 (s for s in after_sched.drop_sessions if s.session_key == owning_sess.session_key), None
             )
-            if updated_sess and updated_sess.first_pending:
-                gap = int(user["drop_gap_min"])
-                nxt = updated_sess.first_pending
+            gap = int(user["drop_gap_min"])
+            hold_sec = int(user.get("drop_hold_sec", 7))
+            eye_min = int(user.get("eye_close_min", 3))
+            base_ts = now_ts + hold_sec
+            nxt = updated_sess.first_pending if updated_sess else None
+            next_due_ts: int | None = None
+            if action == "taken":
+                if nxt and int(user["step_gap_pings"]):
+                    next_due_ts = base_ts + gap * 60
+                    storage.schedule_gap_ping(
+                        uid, svc_date, updated_sess.session_key, nxt.med_id, nxt.slot_index, next_due_ts
+                    )
+                storage.schedule_eye_open_ping(
+                    uid, svc_date, med_id, slot_index,
+                    hold_until_ts=base_ts,
+                    due_ts=base_ts + eye_min * 60,
+                    next_med_id=nxt.med_id if nxt else None,
+                    next_due_ts=next_due_ts,
+                )
+            elif nxt and int(user["step_gap_pings"]):
                 storage.schedule_gap_ping(
                     uid, svc_date, updated_sess.session_key, nxt.med_id, nxt.slot_index, now_ts + gap * 60
                 )
@@ -420,6 +438,18 @@ def create_web_app(config: Config, storage: Storage, *, webapp_dir: Path = WEBAP
             if gap not in (3, 5, 10):
                 raise web.HTTPBadRequest(text="drop_gap_min must be 3, 5, or 10")
             updates["drop_gap_min"] = gap
+
+        if "drop_hold_sec" in body:
+            hold = int(body["drop_hold_sec"])
+            if hold not in (5, 7, 10, 15):
+                raise web.HTTPBadRequest(text="drop_hold_sec must be 5, 7, 10, or 15")
+            updates["drop_hold_sec"] = hold
+
+        if "eye_close_min" in body:
+            eye_m = int(body["eye_close_min"])
+            if not (1 <= eye_m <= 10):
+                raise web.HTTPBadRequest(text="eye_close_min must be between 1 and 10")
+            updates["eye_close_min"] = eye_m
 
         if "step_gap_pings" in body:
             updates["step_gap_pings"] = 1 if body["step_gap_pings"] else 0

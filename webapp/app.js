@@ -348,18 +348,62 @@
 
   function startGapCountdown() {
     clearInterval(timerHandle);
-    const active = (state.active_gap_pings || [])[0];
-    if (!active) return;
+    const activeEye = (state.active_eye_pings || [])[0];
+    const activeGap = (state.active_gap_pings || [])[0];
+    if (!activeEye && !activeGap) return;
+    let buzzedOpen = false;
+    let buzzedNext = false;
+
+    const fmt = (sec) => {
+      const mm = String(Math.floor(sec / 60)).padStart(2, "0");
+      const ss = String(sec % 60).padStart(2, "0");
+      return `${mm}:${ss}`;
+    };
+
     const updateClock = () => {
+      const label = document.getElementById("gap-countdown-label");
       const clock = document.getElementById("gap-countdown-clock");
-      if (!clock) return;
-      const rem = Math.max(0, active.due_ts - Math.floor(Date.now() / 1000));
-      const mm = String(Math.floor(rem / 60)).padStart(2, "0");
-      const ss = String(rem % 60).padStart(2, "0");
-      clock.textContent = rem > 0 ? `${mm}:${ss}` : "Ready now";
+      if (!label || !clock) return;
+      const now = Math.floor(Date.now() / 1000);
+
+      if (activeEye) {
+        if (now < activeEye.hold_until_ts) {
+          label.textContent = "Put 1 drop in each eye…";
+          clock.textContent = fmt(activeEye.hold_until_ts - now);
+          return;
+        }
+        if (now < activeEye.due_ts) {
+          label.textContent = "😌 Keep eyes closed — open in";
+          clock.textContent = fmt(activeEye.due_ts - now);
+          return;
+        }
+        if (!buzzedOpen) {
+          buzzedOpen = true;
+          haptic("success");
+          toast("👀 You can open your eyes now!");
+        }
+      }
+
+      if (activeGap) {
+        const rem = Math.max(0, activeGap.due_ts - now);
+        if (rem > 0) {
+          label.textContent = activeEye ? "👀 Open eyes! Next drop in" : "Wait gap before next drop";
+          clock.textContent = fmt(rem);
+        } else {
+          if (!buzzedNext) {
+            buzzedNext = true;
+            haptic("light");
+          }
+          label.textContent = "💧 Ready for next drop!";
+          clock.textContent = "Now";
+        }
+      } else if (activeEye) {
+        label.textContent = "👀 You can open your eyes now!";
+        clock.textContent = "Done";
+      }
     };
     updateClock();
-    timerHandle = setInterval(updateClock, 1000);
+    timerHandle = setInterval(updateClock, 500);
   }
 
   function slotRelation(nominalMin, nowMin) {
@@ -405,6 +449,12 @@
     const pendingTabs = state.tablet_events.filter((t) => t.status === "pending" || t.status === "snoozed");
     const nextTab = pendingTabs.find((t) => slotRelation(t.nominal_min, nowMin) !== "earlier") || pendingTabs[0];
     const activeGap = (state.active_gap_pings || [])[0];
+    const activeEye = (state.active_eye_pings || [])[0];
+    const timerHtml = (activeEye || activeGap) ? `
+      <div class="timer-banner">
+        <span id="gap-countdown-label">Timer active</span>
+        <span id="gap-countdown-clock" class="timer-clock">--:--</span>
+      </div>` : "";
 
     let heroHtml = "";
     if (nextSess) {
@@ -420,11 +470,7 @@
           <p class="card-kicker">${esc(kickerLabel)}</p>
           <h2 class="card-title">${esc(nextItem ? nextItem.name : "Done")}</h2>
           <p class="small muted">${esc(nextItem ? `${nextItem.dose_text} · ${nextItem.instruction}` : "")}</p>
-          ${activeGap ? `
-            <div class="timer-banner">
-              <span>Wait gap before next drop</span>
-              <span id="gap-countdown-clock" class="timer-clock">--:--</span>
-            </div>` : ""}
+          ${timerHtml}
           <div class="queue-list">
             ${nextSess.items.map((it) => `
               <div class="queue-item ${it.status === "taken" || it.status === "skipped" ? "done" : ""} ${nextItem && it.med_id === nextItem.med_id ? "current" : ""}">
@@ -440,7 +486,7 @@
           </div>
           ${nextItem ? `
             <div class="btn-row">
-              <button type="button" class="btn btn-primary grow-2" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:taken">✓ Done ${esc(nextItem.short_name)}</button>
+              <button type="button" class="btn btn-primary grow-2" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:taken">💧 Taking ${esc(nextItem.short_name)}</button>
               <button type="button" class="btn" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:snooze">Postpone</button>
               <button type="button" class="btn btn-ghost" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:skipped">Skip</button>
             </div>` : ""}
@@ -464,6 +510,7 @@
         <div class="card hero">
           <p class="card-kicker">All Caught Up</p>
           <h2 class="card-title">Every dose logged today ✨</h2>
+          ${timerHtml}
           <p class="small muted">Rest your eyes and wear UV goggles outdoors.</p>
         </div>`;
     }
@@ -702,9 +749,21 @@
         </div>
       </div>
       <div class="card">
-        <p class="card-kicker">Drop Gaps &amp; Notifications</p>
+        <p class="card-kicker">Drop Timers &amp; Notifications</p>
         <div class="setting-row">
-          <span>Gap between drops</span>
+          <span>Apply hold buffer</span>
+          <div class="chip-row" style="margin:0">
+            ${[5, 7, 10, 15].map((h) => `<button type="button" class="chip ${(u.drop_hold_sec || 7) === h ? "selected" : ""}" data-hold="${h}">${h}s</button>`).join("")}
+          </div>
+        </div>
+        <div class="setting-row">
+          <span>Eyes closed timer</span>
+          <div class="chip-row" style="margin:0">
+            ${[1, 2, 3, 4, 5].map((e) => `<button type="button" class="chip ${(u.eye_close_min || 3) === e ? "selected" : ""}" data-eye="${e}">${e}m</button>`).join("")}
+          </div>
+        </div>
+        <div class="setting-row">
+          <span>Next-drop gap</span>
           <div class="chip-row" style="margin:0">
             ${[3, 5, 10].map((g) => `<button type="button" class="chip ${u.drop_gap_min === g ? "selected" : ""}" data-gap="${g}">${g}m</button>`).join("")}
           </div>
@@ -749,6 +808,20 @@
       b.onclick = async () => {
         state = await api("/api/settings", { drop_gap_min: Number(b.dataset.gap) });
         renderAll();
+      };
+    });
+    el.querySelectorAll("[data-hold]").forEach((b) => {
+      b.onclick = async () => {
+        state = await api("/api/settings", { drop_hold_sec: Number(b.dataset.hold) });
+        renderAll();
+        toast(`Hold buffer: ${b.dataset.hold}s`);
+      };
+    });
+    el.querySelectorAll("[data-eye]").forEach((b) => {
+      b.onclick = async () => {
+        state = await api("/api/settings", { eye_close_min: Number(b.dataset.eye) });
+        renderAll();
+        toast(`Eyes closed timer: ${b.dataset.eye}m`);
       };
     });
     $("toggle-pings").onclick = async () => {

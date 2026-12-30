@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS users (
     default_start_min INTEGER NOT NULL DEFAULT 540,
     span_min INTEGER NOT NULL DEFAULT 720,
     drop_gap_min INTEGER NOT NULL DEFAULT 5,
+    drop_hold_sec INTEGER NOT NULL DEFAULT 7,
+    eye_close_min INTEGER NOT NULL DEFAULT 3,
     step_gap_pings INTEGER NOT NULL DEFAULT 1,
     theme_mode TEXT NOT NULL DEFAULT 'comfort_dark',
     large_text INTEGER NOT NULL DEFAULT 0,
@@ -97,8 +99,23 @@ CREATE TABLE IF NOT EXISTS action_history (
     FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS pending_eye_pings (
+    user_id INTEGER NOT NULL,
+    service_date TEXT NOT NULL,
+    med_id TEXT NOT NULL,
+    slot_index INTEGER NOT NULL,
+    hold_until_ts INTEGER NOT NULL,
+    due_ts INTEGER NOT NULL,
+    next_med_id TEXT,
+    next_due_ts INTEGER,
+    sent INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, service_date, med_id, slot_index),
+    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_dose_logs_user_date ON dose_logs(user_id, service_date);
 CREATE INDEX IF NOT EXISTS idx_gap_pings_due ON pending_gap_pings(sent, due_ts);
+CREATE INDEX IF NOT EXISTS idx_eye_pings_due ON pending_eye_pings(sent, due_ts);
 """
 
 
@@ -116,6 +133,12 @@ class Storage:
         self.conn.execute("PRAGMA foreign_keys=ON;")
         self.conn.execute("PRAGMA busy_timeout=5000;")
         self.conn.executescript(SCHEMA_SQL)
+        # Safe additive migrations for existing databases.
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(users)").fetchall()}
+        if "drop_hold_sec" not in cols:
+            self.conn.execute("ALTER TABLE users ADD COLUMN drop_hold_sec INTEGER NOT NULL DEFAULT 7")
+        if "eye_close_min" not in cols:
+            self.conn.execute("ALTER TABLE users ADD COLUMN eye_close_min INTEGER NOT NULL DEFAULT 3")
         self.conn.commit()
 
     def close(self) -> None:
@@ -177,6 +200,8 @@ class Storage:
             "default_start_min",
             "span_min",
             "drop_gap_min",
+            "drop_hold_sec",
+            "eye_close_min",
             "step_gap_pings",
             "theme_mode",
             "large_text",
@@ -449,6 +474,58 @@ class Storage:
     def get_active_gap_pings(self, user_id: int, service_date: str) -> list[dict[str, Any]]:
         rows = self.conn.execute(
             "SELECT * FROM pending_gap_pings WHERE user_id=? AND service_date=? AND sent=0 ORDER BY due_ts ASC",
+            (user_id, service_date),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    # -- Pending Eyes-Closed "Open Eyes" Pings --------------------------------
+
+    def schedule_eye_open_ping(
+        self,
+        user_id: int,
+        service_date: str,
+        med_id: str,
+        slot_index: int,
+        hold_until_ts: int,
+        due_ts: int,
+        *,
+        next_med_id: str | None = None,
+        next_due_ts: int | None = None,
+    ) -> None:
+        self.conn.execute(
+            """INSERT INTO pending_eye_pings
+               (user_id, service_date, med_id, slot_index, hold_until_ts, due_ts, next_med_id, next_due_ts, sent)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+               ON CONFLICT(user_id, service_date, med_id, slot_index) DO UPDATE SET
+                 hold_until_ts=excluded.hold_until_ts,
+                 due_ts=excluded.due_ts,
+                 next_med_id=excluded.next_med_id,
+                 next_due_ts=excluded.next_due_ts,
+                 sent=0""",
+            (user_id, service_date, med_id, slot_index, hold_until_ts, due_ts, next_med_id, next_due_ts),
+        )
+        self.conn.commit()
+
+    def list_due_eye_pings(self, now_ts: int) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM pending_eye_pings WHERE sent=0 AND due_ts <= ?",
+            (now_ts,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def mark_eye_ping_sent(
+        self, user_id: int, service_date: str, med_id: str, slot_index: int
+    ) -> None:
+        self.conn.execute(
+            """UPDATE pending_eye_pings SET sent=1
+               WHERE user_id=? AND service_date=? AND med_id=? AND slot_index=?""",
+            (user_id, service_date, med_id, slot_index),
+        )
+        self.conn.commit()
+
+    def get_active_eye_pings(self, user_id: int, service_date: str) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM pending_eye_pings WHERE user_id=? AND service_date=? AND sent=0 ORDER BY due_ts ASC",
             (user_id, service_date),
         ).fetchall()
         return [dict(r) for r in rows]

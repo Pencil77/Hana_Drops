@@ -165,7 +165,7 @@ def format_session_card(session: DropSession, drop_gap_min: int) -> tuple[str, I
         lines.append("")
         lines.append(f"Next: <b>{html.escape(next_item.name)}</b> — {html.escape(next_item.dose_text)}")
         rows.append([
-            InlineKeyboardButton(f"✅ Done {next_item.short_name}", callback_data=f"d:t:{dc}:{mc}:{si}"),
+            InlineKeyboardButton(f"💧 Taking {next_item.short_name}", callback_data=f"d:t:{dc}:{mc}:{si}"),
             InlineKeyboardButton("⏰ Postpone", callback_data=f"d:p:{dc}:{mc}:{si}"),
             InlineKeyboardButton("⏭ Skip", callback_data=f"d:s:{dc}:{mc}:{si}"),
         ])
@@ -396,6 +396,8 @@ def _settings_view(user: dict[str, Any]) -> tuple[str, InlineKeyboardMarkup]:
     start_s = format_min(int(user["default_start_min"]), include_next_day=False)
     end_s = format_min(int(user["default_start_min"]) + int(user["span_min"]))
     gap = int(user["drop_gap_min"])
+    hold_s = int(user.get("drop_hold_sec", 7))
+    eye_m = int(user.get("eye_close_min", 3))
     pings = "ON" if user["step_gap_pings"] else "OFF"
     paused = "PAUSED" if user["paused"] else "Active"
     text = (
@@ -403,12 +405,19 @@ def _settings_view(user: dict[str, Any]) -> tuple[str, InlineKeyboardMarkup]:
         f"• Surgery date: <b>{user['surgery_date']}</b>\n"
         f"• Default window: <b>{start_s}–{end_s}</b> (12h)\n"
         f"• Timezone: <b>{html.escape(user['tz'])}</b>\n"
-        f"• Drop gap: <b>{gap} min</b>\n"
-        f"• 5-min follow-up pings: <b>{pings}</b>\n"
+        f"• Apply hold buffer: <b>{hold_s}s</b>\n"
+        f"• Eyes closed timer: <b>{eye_m} min</b>\n"
+        f"• Next-drop gap: <b>{gap} min</b>\n"
+        f"• Follow-up pings: <b>{pings}</b>\n"
         f"• Reminders: <b>{paused}</b>\n\n"
-        "<i>Use the Mini App to adjust ranged durations, mid-course tablet counts, theme, and text size.</i>"
+        "<i>Use the Mini App to adjust hold seconds, eyes-closed minutes, durations, tablet counts, theme, and text size.</i>"
     )
     rows = [
+        [
+            InlineKeyboardButton(f"Eyes: 2m{' ✓' if eye_m == 2 else ''}", callback_data="set:eye:2"),
+            InlineKeyboardButton(f"Eyes: 3m{' ✓' if eye_m == 3 else ''}", callback_data="set:eye:3"),
+            InlineKeyboardButton(f"Eyes: 5m{' ✓' if eye_m == 5 else ''}", callback_data="set:eye:5"),
+        ],
         [
             InlineKeyboardButton(f"Gap: 3m{' ✓' if gap == 3 else ''}", callback_data="set:gap:3"),
             InlineKeyboardButton(f"Gap: 5m{' ✓' if gap == 5 else ''}", callback_data="set:gap:5"),
@@ -940,6 +949,8 @@ def build_application(config: Config, storage: Storage) -> Application:
                 _, key, val = data.split(":")
                 if key == "gap":
                     user = storage.update_user(uid, drop_gap_min=int(val)) or user
+                elif key == "eye":
+                    user = storage.update_user(uid, eye_close_min=int(val)) or user
                 elif key == "pings":
                     user = storage.update_user(uid, step_gap_pings=int(val)) or user
                 elif key == "pause":
@@ -1040,14 +1051,44 @@ def build_application(config: Config, storage: Storage) -> Application:
                     if updated_sess:
                         next_pending = updated_sess.first_pending
                         gap = int(user["drop_gap_min"])
-                        if act in ("t", "s") and next_pending and int(user["step_gap_pings"]):
+                        hold_sec = int(user.get("drop_hold_sec", 7))
+                        eye_min = int(user.get("eye_close_min", 3))
+                        base_ts = now_ts + hold_sec
+                        eye_due_ts = base_ts + eye_min * 60
+                        next_due_ts: int | None = None
+                        if act == "t":
+                            # Always schedule the "open your eyes now" ping for EVERY drop (first, middle, last, single!).
+                            if next_pending and int(user["step_gap_pings"]):
+                                next_due_ts = base_ts + gap * 60
+                                storage.schedule_gap_ping(
+                                    uid, svc_date, updated_sess.session_key,
+                                    next_pending.med_id, next_pending.slot_index,
+                                    next_due_ts,
+                                )
+                            storage.schedule_eye_open_ping(
+                                uid, svc_date, med_id, slot_idx,
+                                hold_until_ts=base_ts,
+                                due_ts=eye_due_ts,
+                                next_med_id=next_pending.med_id if next_pending else None,
+                                next_due_ts=next_due_ts,
+                            )
+                        elif act == "s" and next_pending and int(user["step_gap_pings"]):
                             storage.schedule_gap_ping(
                                 uid, svc_date, updated_sess.session_key,
                                 next_pending.med_id, next_pending.slot_index,
                                 now_ts + gap * 60,
                             )
                         text, kb = format_session_card(updated_sess, gap)
-                        if act in ("t", "s") and next_pending and int(user["step_gap_pings"]):
+                        if act == "t":
+                            local_open = now_local(user["tz"]) + timedelta(seconds=hold_sec + eye_min * 60)
+                            tz_label = tz_short_label(user["tz"], local_open)
+                            text += (
+                                f"\n\n😌 <b>Put 1 drop in each eye ({hold_sec}s)</b>, then keep eyes closed for "
+                                f"<b>{eye_min} min</b>.\n<i>👀 I'll ping you at <b>{local_open.strftime('%H:%M')} {tz_label}</b> to open your eyes.</i>"
+                            )
+                            if next_pending and int(user["step_gap_pings"]):
+                                text += f"\n<i>⏳ Next drop ({html.escape(next_pending.short_name)}) ping in {gap} min.</i>"
+                        elif act == "s" and next_pending and int(user["step_gap_pings"]):
                             text += f"\n<i>⏳ I'll ping you in {gap} min for {html.escape(next_pending.short_name)}.</i>"
                         await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
                 else:
