@@ -26,6 +26,7 @@ from .schedule_engine import (
     build_daily_schedule,
     compressed_span_for_start,
     format_min,
+    is_live_drop_window,
     now_local,
     parse_hhmm,
     recovery_day,
@@ -339,9 +340,14 @@ def create_web_app(config: Config, storage: Storage, *, webapp_dir: Path = WEBAP
             base_ts = now_ts + hold_sec
             nxt = updated_sess.first_pending if updated_sess else None
             next_due_ts: int | None = None
-            # Only explicit "taken" (Apply Now) schedules hold/eyes-closed + next-drop gap pings.
-            # Skipping or marking "already_taken" on a past session must never trigger stale follow-ups.
-            if action == "taken":
+            # Only explicit "taken" (Apply Now) within the LIVE session window schedules
+            # hold/eyes-closed + next-drop gap pings. Retroactive morning/past check-offs never ping!
+            now_min = local_now.hour * 60 + local_now.minute
+            live_window = (
+                local_now.date().isoformat() == svc_date
+                and is_live_drop_window(scheduled_min, now_min)
+            )
+            if action == "taken" and live_window:
                 if nxt and int(user["step_gap_pings"]):
                     next_due_ts = base_ts + gap * 60
                     storage.schedule_gap_ping(
@@ -356,11 +362,12 @@ def create_web_app(config: Config, storage: Storage, *, webapp_dir: Path = WEBAP
                 )
 
         payload = _build_state_payload(storage, user, svc_date)
-        # Mirror bot behavior: suggest confirmation BEFORE shifting on late first morning drop.
+        payload["timer_started"] = bool(action == "taken" and owning_sess and local_now.date().isoformat() == svc_date and is_live_drop_window(scheduled_min, local_now.hour * 60 + local_now.minute))
+        # Mirror bot behavior: suggest confirmation BEFORE shifting on late first morning drop (within 6h).
         if action == "taken" and was_first_taken and existing_anchor is None:
             now_min = local_now.hour * 60 + local_now.minute
             default_start = int(user["default_start_min"])
-            if local_now.date().isoformat() == svc_date and now_min >= default_start + 20:
+            if local_now.date().isoformat() == svc_date and (default_start + 20) <= now_min <= (default_start + 360):
                 shift_min = round_to_5(now_min)
                 span_min = int(user["span_min"])
                 c_span = compressed_span_for_start(shift_min)

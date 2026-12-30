@@ -52,7 +52,8 @@ async def test_scheduler_idempotent_gap_ping_snooze_and_catchup(tmp_path: Path):
     assert "Shower Allowed" in u202_msgs
     assert "BIODEE 60K" in u101_msgs
 
-    # Eyes-closed "open your eyes" ping fires for EVERY drop (including last drop with no next_med_id).
+    # Eyes-closed "open your eyes" ping fires for EVERY taken drop (including last drop with no next_med_id).
+    st.log_dose(101, "2026-12-21", "vigamox", 0, 540, "taken", actual_ts=t_0900)
     st.schedule_eye_open_ping(
         101, "2026-12-21", "vigamox", 0,
         hold_until_ts=t_0900 + 7,
@@ -66,6 +67,7 @@ async def test_scheduler_idempotent_gap_ping_snooze_and_catchup(tmp_path: Path):
     assert "FLURISONE" in bot.sent[-1][1]
     assert await run_scheduler_tick(bot, st, now_ts=t_0900 + 195) == 0
 
+    st.log_dose(101, "2026-12-21", "trehalube", 0, 540, "taken", actual_ts=t_0900)
     st.schedule_eye_open_ping(
         101, "2026-12-21", "trehalube", 0,
         hold_until_ts=t_0900 + 7,
@@ -74,6 +76,23 @@ async def test_scheduler_idempotent_gap_ping_snooze_and_catchup(tmp_path: Path):
     assert await run_scheduler_tick(bot, st, now_ts=t_0900 + 190) == 1
     assert "open your eyes now" in bot.sent[-1][1]
     assert "Trehalube" in bot.sent[-1][1]
+
+    # Rapid double-log supersedes older eye-open ping so only ONE alert fires!
+    st.log_dose(101, "2026-12-21", "nevanac", 0, 540, "taken", actual_ts=t_0900 + 10)
+    st.schedule_eye_open_ping(101, "2026-12-21", "nevanac", 0, t_0900 + 17, t_0900 + 197)
+    st.log_dose(101, "2026-12-21", "cequa", 0, 540, "taken", actual_ts=t_0900 + 15)
+    st.schedule_eye_open_ping(101, "2026-12-21", "cequa", 0, t_0900 + 22, t_0900 + 202)
+    assert await run_scheduler_tick(bot, st, now_ts=t_0900 + 205) == 1
+    assert "Cequa" in bot.sent[-1][1]
+
+    # Stale eye-open ping (>2 min late) must NOT fire!
+    st.schedule_eye_open_ping(101, "2026-12-21", "cequa", 0, t_0900 + 22, t_0900 + 202)
+    assert await run_scheduler_tick(bot, st, now_ts=t_0900 + 600) == 0
+
+    # Undone dose's eye-open ping must NOT fire!
+    st.schedule_eye_open_ping(101, "2026-12-21", "flurisone", 0, t_0900 + 600, t_0900 + 780)
+    st.reset_dose(101, "2026-12-21", "flurisone", 0)
+    assert await run_scheduler_tick(bot, st, now_ts=t_0900 + 785) == 0
 
     # Schedule a 5-min gap ping and verify it fires at due_ts only once
     st.schedule_gap_ping(101, "2026-12-21", "0900", "flurisone", 0, t_0900 + 300)
@@ -85,7 +104,7 @@ async def test_scheduler_idempotent_gap_ping_snooze_and_catchup(tmp_path: Path):
     # Schedule a snooze follow-up
     st.log_dose(101, "2026-12-21", "vigamox", 0, 540, "snoozed", actual_ts=t_0900, snooze_until_ts=t_0900 + 900)
     assert await run_scheduler_tick(bot, st, now_ts=t_0900 + 905) == 1
-    assert "Snooze reminder" in bot.sent[-1][1]
+    assert "Postponed reminder" in bot.sent[-1][1]
 
     # Simulated 2h outage triggers ONE compact catch-up card per user instead of spamming
     before_catchup = len(bot.sent)

@@ -79,6 +79,11 @@ async def test_webapp_api_full_flow_and_isolation(tmp_path: Path):
         assert (await r.json())["user"]["surgery_date"] == "2026-12-27"
 
         # Shift user 1 wake time to 10:30 — user 2 stays at 09:00!
+        from hana_drops.schedule_engine import now_local
+        local_now = now_local("Asia/Kolkata")
+        today_iso = local_now.date().isoformat()
+        now_min = local_now.hour * 60 + local_now.minute
+
         r = await client.post("/api/wake", headers=h1, json={"mode": "set", "start_min": 630, "service_date": "2026-12-29"})
         assert r.status == 200
         assert (await r.json())["anchor"]["start_time"] == "10:30"
@@ -87,14 +92,29 @@ async def test_webapp_api_full_flow_and_isolation(tmp_path: Path):
         r = await client.get("/api/state?date=2026-12-29", headers=h2)
         assert (await r.json())["anchor"]["start_time"] == "09:00"
 
-        # Log Vigamox slot 0 for user 1 -> creates active 5-min gap ping for FLURISONE
+        # Logging a PAST date's morning drop must NOT start eyes-closed or gap pings!
         r = await client.post(
             "/api/dose",
             headers=h1,
             json={"med_id": "vigamox", "slot_index": 0, "action": "taken", "service_date": "2026-12-29"},
         )
         assert r.status == 200
+        past_d1 = await r.json()
+        assert past_d1["timer_started"] is False
+        assert past_d1["active_gap_pings"] == []
+        assert past_d1["active_eye_pings"] == []
+
+        # Anchor today right at current IST time and log Vigamox slot 0 -> starts live eye + gap pings!
+        r = await client.post("/api/wake", headers=h1, json={"mode": "set", "start_min": now_min, "service_date": today_iso})
+        assert r.status == 200
+        r = await client.post(
+            "/api/dose",
+            headers=h1,
+            json={"med_id": "vigamox", "slot_index": 0, "action": "taken", "service_date": today_iso},
+        )
+        assert r.status == 200
         d1 = await r.json()
+        assert d1["timer_started"] is True
         assert d1["progress"]["taken"] == 1
         assert len(d1["active_gap_pings"]) == 1
         assert d1["active_gap_pings"][0]["next_med_id"] == "flurisone"

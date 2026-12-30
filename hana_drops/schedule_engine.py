@@ -299,6 +299,15 @@ def scheduled_oral_doses_before_day(spec: MedicationSpec, day: int, duration_day
     return sum(daily_dose_count(spec, d, duration_days) for d in range(1, min(day, duration_days + 1)))
 
 
+def is_live_drop_window(scheduled_min: int, now_min: int, *, late_grace_min: int = 45) -> bool:
+    """Return True if logging this drop now should trigger live hold/eyes-closed/next-drop timers.
+
+    Prevents retroactive check-offs of earlier morning/afternoon sessions from firing
+    irrelevant 'open your eyes now!' or follow-up pings hours later.
+    """
+    return (now_min - scheduled_min) <= late_grace_min
+
+
 def _cyclosporine_display(spec: MedicationSpec, brand: str) -> tuple[str, str, str]:
     if spec.med_id == "cequa" and brand == "cizia":
         return (
@@ -638,13 +647,14 @@ def format_ground_truth_overview() -> str:
         "💧 <b>Eye Drops</b>",
         "• <b>Vigamox:</b> Hourly D1, then 6×/day (D2–15 · <i>range 15–20d</i>)",
         "• <b>FLURISONE:</b> 4× M1 → 3× M2 → 2× M3 → 1× M4 (<i>shake well</i>)",
-        "• <b>Nevanac:</b> 3×/day (D1–15 · <i>range 15–20d</i>)",
-        "• <b>Cequa:</b> 2×/day (4 months · <i>range 4–6m</i>)",
-        "• <b>Trehalube:</b> Hourly D1–2, then 6×/day (6 months · <i>last</i>)",
+        "• <b>Nevanac:</b> 3×/day (<i>until bottle finished on Day 6+</i>)",
+        "• <b>Cequa / Cizia:</b> 2×/day (4 months · <i>switch to Cizia when Cequa ends</i>)",
+        "• <b>Trehalube:</b> Hourly D1–2, then 6×/day (6 months)",
+        "• <b>Ducira Gel (Day 6+):</b> 2×/day Morning &amp; Night (<i>like kajal, last</i>)",
         "",
         "💊 <b>Tablets &amp; Capsules</b>",
         "• <b>Hifenac-P:</b> 2×/day (D1–2 · 4 tabs · <i>range 2–3d</i>)",
-        "• <b>Limcee:</b> 1×/day (15 tabs · D1–15)",
+        "• <b>Limcee:</b> 1×/day after lunch (15 tabs · D1–15 · <i>13:30 default</i>)",
         "• <b>BIODEE 60K Cap:</b> 1×/<b>week</b> × 4 wks (Days 1, 8, 15, 22)",
         "",
         f"⏱ <b>Spacing:</b> {DROP_ORDER_NOTE}",

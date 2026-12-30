@@ -21,6 +21,7 @@ from .bot import (
 )
 from .ground_truth import MED_BY_ID
 from .schedule_engine import (
+    _cyclosporine_display,
     build_daily_schedule,
     local_ts_for_service_min,
     now_local,
@@ -75,14 +76,23 @@ async def run_scheduler_tick(
         user = storage.get_user(uid)
         if not user or user.get("paused"):
             continue
+        # Never send a stale "open your eyes now!" alert (>2 min late) or for an undone dose.
+        if ts - int(ep["due_ts"]) > 120:
+            continue
+        dose_row = storage.get_day_logs(uid, svc_date).get((med_id, slot_idx))
+        if not dose_row or dose_row.get("status") != "taken":
+            continue
         spec = MED_BY_ID[med_id]
+        disp_name, disp_short, _ = _cyclosporine_display(spec, str(user.get("cyclosporine_brand") or "cequa"))
         eye_min = int(user.get("eye_close_min", 3))
         next_line = ""
         nxt_id = ep.get("next_med_id")
         nxt_due = ep.get("next_due_ts")
         if nxt_id and nxt_id in MED_BY_ID and nxt_due:
+            nxt_spec = MED_BY_ID[nxt_id]
+            _, nxt_short, _ = _cyclosporine_display(nxt_spec, str(user.get("cyclosporine_brand") or "cequa"))
             rem_sec = max(0, int(nxt_due) - ts)
-            nxt_name = html.escape(MED_BY_ID[nxt_id].short_name)
+            nxt_name = html.escape(nxt_short)
             if rem_sec <= 15:
                 next_line = f"\n💧 <b>{nxt_name}</b> is ready now."
             else:
@@ -92,7 +102,7 @@ async def run_scheduler_tick(
             bot,
             uid,
             f"👀 <b>You can open your eyes now!</b>\n"
-            f"<i>Finished {html.escape(spec.short_name)} — {eye_min} min rest done.</i>{next_line}",
+            f"<i>Finished {html.escape(disp_short)} — {eye_min} min rest done.</i>{next_line}",
         )
         if msg_id is not None:
             sent_count += 1
@@ -167,30 +177,34 @@ async def run_scheduler_tick(
         if msg_id is not None:
             sent_count += 1
 
-    # 2. Snooze (+15m) follow-ups.
+    # 2. Snooze / Postpone follow-ups.
     for row in storage.list_due_snoozes(ts):
         uid = int(row["user_id"])
         storage.clear_snooze_trigger(int(row["id"]))
         user = storage.get_user(uid)
         if not user or user.get("paused"):
             continue
+        if row.get("snooze_until_ts") and (ts - int(row["snooze_until_ts"])) > 30 * 60:
+            continue
         med_id = row["med_id"]
         slot_idx = int(row["slot_index"])
         svc_date = row["service_date"]
         spec = MED_BY_ID[med_id]
+        disp_name, disp_short, _ = _cyclosporine_display(spec, str(user.get("cyclosporine_brand") or "cequa"))
         dc = _date_code(svc_date)
         mc = MED_TO_CODE[med_id]
         icon = "💧" if spec.kind == "drop" else "💊"
         hold_sec = int(user.get("drop_hold_sec", 7))
         eye_min = int(user.get("eye_close_min", 3))
         primary_label = (
-            f"💧 Apply {spec.short_name} ({hold_sec}s → {eye_min}m)"
+            f"💧 Apply {disp_short} ({hold_sec}s → {eye_min}m)"
             if spec.kind == "drop"
-            else f"✅ Taken {spec.short_name}"
+            else f"✅ Taken {disp_short}"
         )
         kb = InlineKeyboardMarkup([
             [InlineKeyboardButton(primary_label, callback_data=f"d:t:{dc}:{mc}:{slot_idx}")],
             [
+                InlineKeyboardButton("✅ Already took", callback_data=f"d:a:{dc}:{mc}:{slot_idx}"),
                 InlineKeyboardButton("⏰ Postpone", callback_data=f"d:p:{dc}:{mc}:{slot_idx}"),
                 InlineKeyboardButton("⏭ Skip", callback_data=f"d:s:{dc}:{mc}:{slot_idx}"),
             ],
@@ -198,7 +212,7 @@ async def run_scheduler_tick(
         msg_id = await _safe_send(
             bot,
             uid,
-            f"{icon} <b>Snooze reminder:</b> {html.escape(spec.name)} — {html.escape(spec.dose_text)}",
+            f"{icon} <b>Postponed reminder:</b> {html.escape(disp_name)} — {html.escape(spec.dose_text)}",
             reply_markup=kb,
         )
         if msg_id is not None:
@@ -275,7 +289,9 @@ async def run_scheduler_tick(
                 due_ts = local_ts_for_service_min(svc_date, tab.nominal_min, tz_name)
                 if ts < due_ts:
                     continue
-                event_key = f"tablet:{tab.med_id}:{tab.slot_index}:{tab.nominal_min}"
+                # Key once per slot per day so shifting wake time / updating meal defaults
+                # never re-sends the same tablet reminder multiple times in one day.
+                event_key = f"tablet:{tab.med_id}:{tab.slot_index}"
                 if storage.was_notified(uid, svc_date, event_key):
                     continue
                 if joined_ts and due_ts < joined_ts - 60:

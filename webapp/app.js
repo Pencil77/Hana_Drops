@@ -281,13 +281,15 @@
       if (action === "snooze") payload.minutes = minutes;
       const res = await api("/api/dose", payload);
       const shift = res.suggest_shift;
+      const timerStarted = Boolean(res.timer_started);
       delete res.suggest_shift;
+      delete res.timer_started;
       state = res;
       const sum = (state.summaries || []).find((s) => s.med_id === medId);
       const medLabel = sum ? sum.short_name : "Dose";
       renderAll();
       if (action === "taken") {
-        toast(`${medLabel} started`, () => logDose(medId, slotIndex, "reset"), 8000);
+        toast(timerStarted ? `${medLabel} timer started` : `${medLabel} logged (past slot — no timer)`, () => logDose(medId, slotIndex, "reset"), 8000);
       } else if (action === "already_taken") {
         toast(`${medLabel} marked done`, () => logDose(medId, slotIndex, "reset"), 8000);
       } else if (action === "reset") {
@@ -511,7 +513,13 @@
               </div>
             `).join("")}
           </div>
-          ${nextItem ? `
+          ${nextItem ? (focusKind === "earlier" ? `
+            <p class="small muted" style="margin:10px 0 0">This session already passed (${esc(nextSess.nominal_time)} ${esc(tzLabel)}). Log it quietly below — no eyes-closed timer will fire.</p>
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary grow-2" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:already_taken">✅ Already took ${esc(nextItem.short_name)}</button>
+              <button type="button" class="btn btn-ghost" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:skipped">⏭ Skip</button>
+            </div>
+          ` : `
             <p class="small muted" style="margin:10px 0 0">Tap when bottle is in hand: ${state.user.drop_hold_sec || 7}s apply → ${state.user.eye_close_min || 3}m eyes closed → next drop at ${state.user.drop_gap_min || 5}m.</p>
             <div class="btn-row">
               <button type="button" class="btn btn-primary" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:taken">💧 Apply ${esc(nextItem.short_name)} (${state.user.drop_hold_sec || 7}s → ${state.user.eye_close_min || 3}m)</button>
@@ -521,13 +529,13 @@
               <button type="button" class="btn" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:snooze">⏰ Postpone</button>
               <button type="button" class="btn btn-ghost" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:skipped">⏭ Skip</button>
             </div>
-            ${state.recovery_day >= 6 && nextItem.med_id === "cequa" && (state.user.cyclosporine_brand || "cequa") !== "cizia" ? `
-              <div class="btn-row"><button type="button" class="btn" id="hero-switch-cizia">🔄 Switched to Cizia (no fridge)</button></div>` : ""}
-            ${state.recovery_day >= 6 && nextItem.med_id === "nevanac" ? `
-              <div class="btn-row"><button type="button" class="btn btn-ghost" id="hero-fin-nevanac">🏁 Nevanac bottle finished — stop</button></div>` : ""}
-            ${state.recovery_day >= 6 && nextItem.med_id === "ducira_gel" ? `
-              <div class="btn-row"><button type="button" class="btn btn-ghost" id="hero-fin-ducira">🏁 Ducira tube finished — stop</button></div>` : ""}
-          ` : ""}
+          `) : ""}
+          ${nextItem && state.recovery_day >= 6 && nextItem.med_id === "cequa" && (state.user.cyclosporine_brand || "cequa") !== "cizia" ? `
+            <div class="btn-row"><button type="button" class="btn" id="hero-switch-cizia">🔄 Switched to Cizia (no fridge)</button></div>` : ""}
+          ${nextItem && state.recovery_day >= 6 && nextItem.med_id === "nevanac" ? `
+            <div class="btn-row"><button type="button" class="btn btn-ghost" id="hero-fin-nevanac">🏁 Nevanac bottle finished — stop</button></div>` : ""}
+          ${nextItem && state.recovery_day >= 6 && nextItem.med_id === "ducira_gel" ? `
+            <div class="btn-row"><button type="button" class="btn btn-ghost" id="hero-fin-ducira">🏁 Ducira tube finished — stop</button></div>` : ""}
         </div>`;
     } else if (nextTab) {
       const sum = state.summaries.find((s) => s.med_id === nextTab.med_id);
@@ -587,8 +595,8 @@
         : it.rel === "due_now"
           ? `<button type="button" class="chip selected" data-dose="${esc(it.actionItem.med_id)}:${it.actionItem.slot_index}:taken">Now · ✓</button>`
           : it.rel === "upcoming"
-            ? `<button type="button" class="chip" data-dose="${esc(it.actionItem.med_id)}:${it.actionItem.slot_index}:taken">✓</button>`
-            : `<button type="button" class="chip" data-dose="${esc(it.actionItem.med_id)}:${it.actionItem.slot_index}:taken">Log</button>`;
+            ? `<button type="button" class="chip" data-dose="${esc(it.actionItem.med_id)}:${it.actionItem.slot_index}:already_taken">✓</button>`
+            : `<button type="button" class="chip" data-dose="${esc(it.actionItem.med_id)}:${it.actionItem.slot_index}:already_taken">Log</button>`;
       const stateTag = !it.done && it.rel === "due_now"
         ? ` <span class="badge drop">NOW</span>`
         : !it.done && it.rel === "upcoming"

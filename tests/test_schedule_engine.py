@@ -246,3 +246,19 @@ def test_postpone_duration_parser_and_callback_length():
             assert len(btn.callback_data.encode("utf-8")) <= 64
 
 
+def test_is_live_drop_window_blocks_retroactive_timers():
+    from hana_drops.schedule_engine import is_live_drop_window
+
+    # Morning 10:50 logged at 18:46 -> NOT live (no eyes-closed or gap pings!)
+    assert is_live_drop_window(10 * 60 + 50, 18 * 60 + 46) is False
+    # Afternoon 13:15 logged at 18:40 -> NOT live
+    assert is_live_drop_window(13 * 60 + 15, 18 * 60 + 40) is False
+    # Current 18:00 logged at 18:39 (39m late <= 45m grace) -> LIVE
+    assert is_live_drop_window(18 * 60, 18 * 60 + 39) is True
+    # Current 18:50 logged on time at 18:51 -> LIVE
+    assert is_live_drop_window(18 * 60 + 50, 18 * 60 + 51) is True
+    # Upcoming 20:25 taken early at 20:10 -> LIVE
+    assert is_live_drop_window(20 * 60 + 25, 20 * 60 + 10) is True
+
+
+

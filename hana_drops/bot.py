@@ -50,6 +50,7 @@ from .schedule_engine import (
     compute_summaries,
     format_ground_truth_overview,
     format_min,
+    is_live_drop_window,
     now_local,
     parse_hhmm,
     pick_current_drop_session,
@@ -731,22 +732,23 @@ def build_application(config: Config, storage: Storage) -> Application:
             sched = _build_schedule_for_date(storage, user, today_iso)
             dc = _date_code(today_iso)
             done_items = [
-                (s.nominal_time, i)
+                (i.actual_ts or 0, s.nominal_time, i)
                 for s in sched.drop_sessions
                 for i in s.items
                 if i.status in ("taken", "skipped")
             ] + [
-                (t.nominal_time, t)
+                (t.actual_ts or 0, t.nominal_time, t)
                 for t in sched.tablet_events
                 if t.status in ("taken", "skipped")
             ]
+            done_items.sort(key=lambda x: x[0], reverse=True)
             if done_items:
                 rows = [
                     [InlineKeyboardButton(
                         f"↩ Undo {item.short_name} ({tlabel})",
                         callback_data=f"d:u:{dc}:{MED_TO_CODE[item.med_id]}:{item.slot_index}",
                     )]
-                    for tlabel, item in done_items[-10:]
+                    for _, tlabel, item in done_items[:10]
                 ]
                 rows.append([InlineKeyboardButton("↩ Undo last action (incl. wake shift)", callback_data="undo:last")])
                 await msg.reply_text(
@@ -1103,11 +1105,18 @@ def build_application(config: Config, storage: Storage) -> Application:
                     await q.edit_message_reply_markup(reply_markup=_postpone_picker_keyboard(dcode, mcode, slot_idx))
                     return
 
-                # Back from postpone picker -> restore original buttons
+                # Back from postpone picker -> restore full original buttons (preserving Day 6+ & Cizia)
                 if act == "b":
                     await q.answer()
                     if spec.kind == "drop" and owning_session:
-                        _, kb = format_session_card(owning_session, int(user["drop_gap_min"]))
+                        _, kb = format_session_card(
+                            owning_session,
+                            int(user["drop_gap_min"]),
+                            recovery_day_num=schedule_before.recovery_day,
+                            cyclosporine_brand=str(user.get("cyclosporine_brand") or "cequa"),
+                            hold_sec=hold_sec,
+                            eye_close_min=eye_min,
+                        )
                     else:
                         tab_ev = next((t for t in schedule_before.tablet_events if t.med_id == med_id and t.slot_index == slot_idx), None)
                         summary = next((s for s in schedule_before.summaries if s.med_id == med_id), None)
@@ -1178,10 +1187,19 @@ def build_application(config: Config, storage: Storage) -> Application:
                         f"⏰ Postponed <b>{html.escape(spec.short_name)}</b> by <b>{mins} min</b> "
                         f"(will remind at <b>{local_target.strftime('%H:%M')} {tz_label}</b>).",
                         parse_mode=ParseMode.HTML,
+                        reply_markup=InlineKeyboardMarkup([[
+                            InlineKeyboardButton(f"↩ Undo postpone", callback_data=f"d:u:{dcode}:{mcode}:{slot_idx}"),
+                        ]]),
                     )
                     return
 
                 schedule_after = _build_schedule_for_date(storage, user, svc_date)
+                local_now = now_local(user["tz"])
+                now_min = local_now.hour * 60 + local_now.minute
+                live_window = (
+                    local_now.date().isoformat() == svc_date
+                    and is_live_drop_window(scheduled_min, now_min)
+                )
                 if spec.kind == "drop" and owning_session:
                     updated_sess = next(
                         (s for s in schedule_after.drop_sessions if s.session_key == owning_session.session_key),
@@ -1195,8 +1213,9 @@ def build_application(config: Config, storage: Storage) -> Application:
                         base_ts = now_ts + hold_sec
                         eye_due_ts = base_ts + eye_min * 60
                         next_due_ts: int | None = None
-                        if act == "t":
-                            # Always schedule the "open your eyes now" ping for EVERY drop (first, middle, last, single!).
+                        if act == "t" and live_window:
+                            # Schedule eyes-closed + next-drop pings ONLY for current/live sessions,
+                            # never for retroactive logging of morning/afternoon drops!
                             if next_pending and int(user["step_gap_pings"]):
                                 next_due_ts = base_ts + gap * 60
                                 storage.schedule_gap_ping(
@@ -1212,7 +1231,6 @@ def build_application(config: Config, storage: Storage) -> Application:
                                 next_due_ts=next_due_ts,
                             )
                         elif act == "s":
-                            # Skipping a drop (especially from an earlier window) must NOT queue a stale 5m gap ping.
                             pass
                         text, kb = format_session_card(
                             updated_sess,
@@ -1222,8 +1240,8 @@ def build_application(config: Config, storage: Storage) -> Application:
                             hold_sec=hold_sec,
                             eye_close_min=eye_min,
                         )
-                        if act == "t":
-                            local_open = now_local(user["tz"]) + timedelta(seconds=hold_sec + eye_min * 60)
+                        if act == "t" and live_window:
+                            local_open = local_now + timedelta(seconds=hold_sec + eye_min * 60)
                             tz_label = tz_short_label(user["tz"], local_open)
                             text += (
                                 f"\n\n😌 <b>Put 1 drop in each eye ({hold_sec}s)</b>, then keep eyes closed for "
@@ -1231,6 +1249,11 @@ def build_application(config: Config, storage: Storage) -> Application:
                             )
                             if next_pending and int(user["step_gap_pings"]):
                                 text += f"\n<i>⏳ Next drop ({html.escape(next_pending.short_name)}) ping in {gap} min.</i>"
+                        elif act == "t" and not live_window:
+                            text += (
+                                f"\n\n✅ Logged earlier <b>{html.escape(spec.short_name)}</b> ({format_min(scheduled_min)}) — "
+                                "<i>no eyes-closed timer started because that session already passed.</i>"
+                            )
                         elif act == "a":
                             # Already taken earlier: record silently, no 3-min eyes-closed timer needed.
                             if next_pending and int(user["step_gap_pings"]):
@@ -1260,12 +1283,10 @@ def build_application(config: Config, storage: Storage) -> Application:
                             ])
                         await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
 
-                # Ask confirmation BEFORE shifting when first morning dose is logged late.
+                # Ask confirmation BEFORE shifting when first morning dose is logged late (within 6h of default start).
                 if act == "t" and was_first_taken_today and existing_anchor is None:
-                    local_now = now_local(user["tz"])
-                    now_min = local_now.hour * 60 + local_now.minute
                     default_start = int(user["default_start_min"])
-                    if local_now.date().isoformat() == svc_date and now_min >= default_start + 20:
+                    if local_now.date().isoformat() == svc_date and (default_start + 20) <= now_min <= (default_start + 360):
                         shift_min = round_to_5(now_min)
                         s_text, s_kb = _shift_confirm_keyboard(svc_date, shift_min, int(user["span_min"]))
                         await q.message.reply_text(s_text, parse_mode=ParseMode.HTML, reply_markup=s_kb)  # type: ignore[union-attr]

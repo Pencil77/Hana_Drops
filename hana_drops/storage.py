@@ -528,6 +528,12 @@ class Storage:
         next_med_id: str | None = None,
         next_due_ts: int | None = None,
     ) -> None:
+        # Supersede any earlier pending eye-open ping for this user/day so rapid taps
+        # never stack multiple "open your eyes now!" notifications seconds apart.
+        self.conn.execute(
+            "UPDATE pending_eye_pings SET sent=1 WHERE user_id=? AND service_date=? AND sent=0",
+            (user_id, service_date),
+        )
         self.conn.execute(
             """INSERT INTO pending_eye_pings
                (user_id, service_date, med_id, slot_index, hold_until_ts, due_ts, next_med_id, next_due_ts, sent)
@@ -561,7 +567,7 @@ class Storage:
 
     def get_active_eye_pings(self, user_id: int, service_date: str) -> list[dict[str, Any]]:
         rows = self.conn.execute(
-            "SELECT * FROM pending_eye_pings WHERE user_id=? AND service_date=? AND sent=0 ORDER BY due_ts ASC",
+            "SELECT * FROM pending_eye_pings WHERE user_id=? AND service_date=? AND sent=0 ORDER BY due_ts DESC",
             (user_id, service_date),
         ).fetchall()
         return [dict(r) for r in rows]
