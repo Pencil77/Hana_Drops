@@ -136,7 +136,11 @@ async def run_scheduler_tick(
                 hold_sec=hold_sec,
                 eye_close_min=eye_min,
             )
-            text = f"⏰ <b>Ready for next drop!</b>\n\n{text}"
+            nxt_name = html.escape(sess.first_pending.short_name)
+            text = (
+                f"⏰ <b>Quick check-in — did you take {nxt_name} yet?</b>\n"
+                f"<i>If you already applied it, tap <b>Already took</b>. Otherwise tap <b>Apply</b> below.</i>\n\n{text}"
+            )
         else:
             spec = MED_BY_ID[med_id]
             extra = f"\n<i>{html.escape(spec.instruction)}</i>" if spec.instruction else ""
@@ -145,13 +149,15 @@ async def run_scheduler_tick(
             kb = InlineKeyboardMarkup([
                 [InlineKeyboardButton(f"💧 Apply {spec.short_name} ({hold_sec}s → {eye_min}m)", callback_data=f"d:t:{dc}:{mc}:{slot_idx}")],
                 [
+                    InlineKeyboardButton("✅ Already took", callback_data=f"d:a:{dc}:{mc}:{slot_idx}"),
                     InlineKeyboardButton("⏰ Postpone", callback_data=f"d:p:{dc}:{mc}:{slot_idx}"),
                     InlineKeyboardButton("⏭ Skip", callback_data=f"d:s:{dc}:{mc}:{slot_idx}"),
                 ],
             ])
             text = (
-                f"💧 <b>Ready for {html.escape(spec.name)}</b> — {html.escape(spec.dose_text)}{extra}\n"
-                f"<i>Tap below when bottle is in hand: {hold_sec}s apply → {eye_min}m eyes closed ping → next drop at {gap_min}m.</i>"
+                f"⏰ <b>Quick check-in — did you take {html.escape(spec.short_name)} yet?</b>\n"
+                f"💧 {html.escape(spec.name)} — {html.escape(spec.dose_text)}{extra}\n"
+                f"<i>Tap <b>Already took</b> if done, or <b>Apply</b> to start {hold_sec}s hold → {eye_min}m eyes closed.</i>"
             )
         msg_id = await _safe_send(bot, uid, text, reply_markup=kb)
         if msg_id is not None:

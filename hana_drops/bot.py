@@ -187,6 +187,7 @@ def format_session_card(
             ),
         ])
         rows.append([
+            InlineKeyboardButton("✅ Already took", callback_data=f"d:a:{dc}:{mc}:{si}"),
             InlineKeyboardButton("⏰ Postpone", callback_data=f"d:p:{dc}:{mc}:{si}"),
             InlineKeyboardButton("⏭ Skip", callback_data=f"d:s:{dc}:{mc}:{si}"),
         ])
@@ -1038,7 +1039,7 @@ def build_application(config: Config, storage: Storage) -> Application:
                 await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
                 return
 
-            # Dose actions: d:<t|s|z|p|c|b>:<yymmdd>:<med_code>:<slot_index>[:<minutes>]
+            # Dose actions: d:<t|a|s|z|p|c|b>:<yymmdd>:<med_code>:<slot_index>[:<minutes>]
             if data.startswith("d:"):
                 parts = data.split(":")
                 act, dcode, mcode, slot_s = parts[1], parts[2], parts[3], parts[4]
@@ -1050,6 +1051,8 @@ def build_application(config: Config, storage: Storage) -> Application:
 
                 was_first_taken_today = storage.count_taken_for_date(uid, svc_date) == 0
                 existing_anchor = storage.get_anchor(uid, svc_date)
+                hold_sec = int(user.get("drop_hold_sec", 7))
+                eye_min = int(user.get("eye_close_min", 3))
                 schedule_before = _build_schedule_for_date(storage, user, svc_date)
 
                 scheduled_min = schedule_before.anchor.start_min
@@ -1100,7 +1103,10 @@ def build_application(config: Config, storage: Storage) -> Application:
                 now_ts = int(time.time())
                 if act == "t":
                     storage.log_dose(uid, svc_date, med_id, slot_idx, scheduled_min, "taken", actual_ts=now_ts)
-                    await q.answer(f"✅ {spec.short_name} logged!")
+                    await q.answer(f"💧 Hold {hold_sec}s → close eyes {eye_min}m")
+                elif act == "a":
+                    storage.log_dose(uid, svc_date, med_id, slot_idx, scheduled_min, "taken", actual_ts=now_ts)
+                    await q.answer(f"✅ Marked {spec.short_name} already taken")
                 elif act == "s":
                     storage.log_dose(uid, svc_date, med_id, slot_idx, scheduled_min, "skipped", actual_ts=now_ts)
                     await q.answer(f"⏭ {spec.short_name} skipped")
@@ -1173,6 +1179,12 @@ def build_application(config: Config, storage: Storage) -> Application:
                             )
                             if next_pending and int(user["step_gap_pings"]):
                                 text += f"\n<i>⏳ Next drop ({html.escape(next_pending.short_name)}) ping in {gap} min.</i>"
+                        elif act == "a":
+                            # Already taken earlier: record silently, no 3-min eyes-closed timer needed.
+                            if next_pending and int(user["step_gap_pings"]):
+                                text += f"\n\n✅ Marked <b>{html.escape(spec.short_name)}</b> as already taken. Next: <b>{html.escape(next_pending.short_name)}</b>."
+                            else:
+                                text += f"\n\n✅ Marked <b>{html.escape(spec.short_name)}</b> as already taken."
                         elif act == "s" and next_pending and int(user["step_gap_pings"]):
                             text += f"\n<i>⏳ I'll ping you in {gap} min for {html.escape(next_pending.short_name)}.</i>"
                         await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)

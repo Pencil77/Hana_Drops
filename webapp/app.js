@@ -269,7 +269,8 @@
       delete res.suggest_shift;
       state = res;
       renderAll();
-      if (action === "taken") toast("Logged!");
+      if (action === "taken") toast("Timer started!");
+      else if (action === "already_taken") toast("Marked already taken");
       else if (action === "snooze") toast(`Postponed ${minutes} min`);
       else if (action === "skipped") toast("Marked skipped");
       if (shift) showShiftConfirmSheet(shift);
@@ -490,6 +491,7 @@
               <button type="button" class="btn btn-primary" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:taken">💧 Apply ${esc(nextItem.short_name)} (${state.user.drop_hold_sec || 7}s → ${state.user.eye_close_min || 3}m)</button>
             </div>
             <div class="btn-row">
+              <button type="button" class="btn" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:already_taken">✅ Already took</button>
               <button type="button" class="btn" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:snooze">⏰ Postpone</button>
               <button type="button" class="btn btn-ghost" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:skipped">⏭ Skip</button>
             </div>

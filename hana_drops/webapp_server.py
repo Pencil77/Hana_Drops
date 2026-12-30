@@ -305,6 +305,8 @@ def create_web_app(config: Config, storage: Storage, *, webapp_dir: Path = WEBAP
         now_ts = int(time.time())
         if action == "taken":
             storage.log_dose(uid, svc_date, med_id, slot_index, scheduled_min, "taken", actual_ts=now_ts)
+        elif action == "already_taken":
+            storage.log_dose(uid, svc_date, med_id, slot_index, scheduled_min, "taken", actual_ts=now_ts)
         elif action == "skipped":
             storage.log_dose(uid, svc_date, med_id, slot_index, scheduled_min, "skipped", actual_ts=now_ts)
         elif action == "snooze":
@@ -314,7 +316,7 @@ def create_web_app(config: Config, storage: Storage, *, webapp_dir: Path = WEBAP
                 actual_ts=now_ts, snooze_until_ts=now_ts + mins * 60,
             )
         else:
-            raise web.HTTPBadRequest(text="action must be taken, skipped, snooze, or undo")
+            raise web.HTTPBadRequest(text="action must be taken, already_taken, skipped, snooze, or undo")
 
         # Schedule eyes-closed "open eyes" ping (for EVERY drop) + next-drop gap ping if another drop remains.
         if action in ("taken", "skipped") and owning_sess:
