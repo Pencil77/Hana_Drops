@@ -299,7 +299,7 @@ def create_web_app(config: Config, storage: Storage, *, webapp_dir: Path = WEBAP
         elif action == "skipped":
             storage.log_dose(uid, svc_date, med_id, slot_index, scheduled_min, "skipped", actual_ts=now_ts)
         elif action == "snooze":
-            mins = max(5, min(120, int(body.get("minutes", 15))))
+            mins = max(1, min(240, int(body.get("minutes", 15))))
             storage.log_dose(
                 uid, svc_date, med_id, slot_index, scheduled_min, "snoozed",
                 actual_ts=now_ts, snooze_until_ts=now_ts + mins * 60,

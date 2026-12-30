@@ -102,6 +102,42 @@ def _build_schedule_for_date(storage: Storage, user: dict[str, Any], target_date
     )
 
 
+def _postpone_picker_keyboard(dc: str, mc: str, si: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("5m", callback_data=f"d:z:{dc}:{mc}:{si}:5"),
+            InlineKeyboardButton("10m", callback_data=f"d:z:{dc}:{mc}:{si}:10"),
+            InlineKeyboardButton("15m", callback_data=f"d:z:{dc}:{mc}:{si}:15"),
+            InlineKeyboardButton("30m", callback_data=f"d:z:{dc}:{mc}:{si}:30"),
+        ],
+        [
+            InlineKeyboardButton("45m", callback_data=f"d:z:{dc}:{mc}:{si}:45"),
+            InlineKeyboardButton("1h", callback_data=f"d:z:{dc}:{mc}:{si}:60"),
+            InlineKeyboardButton("2h", callback_data=f"d:z:{dc}:{mc}:{si}:120"),
+            InlineKeyboardButton("Custom", callback_data=f"d:c:{dc}:{mc}:{si}"),
+        ],
+        [InlineKeyboardButton("← Back", callback_data=f"d:b:{dc}:{mc}:{si}")],
+    ])
+
+
+def _parse_minutes_input(raw: str) -> int | None:
+    """Parse user-entered postpone duration like '20', '45m', or '1h' (1..240 min)."""
+    text = raw.strip().lower().replace(" ", "")
+    if not text:
+        return None
+    if text.endswith("h") and text[:-1].isdigit():
+        mins = int(text[:-1]) * 60
+    elif text.endswith("min") and text[:-3].isdigit():
+        mins = int(text[:-3])
+    elif text.endswith("m") and text[:-1].isdigit():
+        mins = int(text[:-1])
+    elif text.isdigit():
+        mins = int(text)
+    else:
+        return None
+    return mins if 1 <= mins <= 240 else None
+
+
 def format_session_card(session: DropSession, drop_gap_min: int) -> tuple[str, InlineKeyboardMarkup]:
     next_item = session.first_pending
     header = f"💧 <b>Eye Drop Session · {session.nominal_time}</b>"
@@ -130,7 +166,7 @@ def format_session_card(session: DropSession, drop_gap_min: int) -> tuple[str, I
         lines.append(f"Next: <b>{html.escape(next_item.name)}</b> — {html.escape(next_item.dose_text)}")
         rows.append([
             InlineKeyboardButton(f"✅ Done {next_item.short_name}", callback_data=f"d:t:{dc}:{mc}:{si}"),
-            InlineKeyboardButton("⏰ +15m", callback_data=f"d:z:{dc}:{mc}:{si}"),
+            InlineKeyboardButton("⏰ Postpone", callback_data=f"d:p:{dc}:{mc}:{si}"),
             InlineKeyboardButton("⏭ Skip", callback_data=f"d:s:{dc}:{mc}:{si}"),
         ])
     else:
@@ -165,7 +201,7 @@ def format_tablet_card(dose: ScheduledDose, remaining_now: int | None) -> tuple[
         si = dose.slot_index
         rows.append([
             InlineKeyboardButton("✅ Taken", callback_data=f"d:t:{dc}:{mc}:{si}"),
-            InlineKeyboardButton("⏰ +15m", callback_data=f"d:z:{dc}:{mc}:{si}"),
+            InlineKeyboardButton("⏰ Postpone", callback_data=f"d:p:{dc}:{mc}:{si}"),
             InlineKeyboardButton("⏭ Skip", callback_data=f"d:s:{dc}:{mc}:{si}"),
         ])
     return text, InlineKeyboardMarkup(rows)
@@ -693,7 +729,40 @@ def build_application(config: Config, storage: Storage) -> Application:
         if not msg or not tg_user or not msg.text:
             return
         user = storage.get_user(tg_user.id)
-        if not user or user.get("onboarding_step") != "surgery_date":
+        if not user:
+            return
+
+        # Handle custom postpone minutes reply when user tapped "Custom"
+        pending = context.user_data.get("pending_snooze")
+        if pending:
+            mins = _parse_minutes_input(msg.text)
+            if mins is None:
+                await msg.reply_text(
+                    "Please reply with minutes between <b>1</b> and <b>240</b> (e.g. <code>20</code>, <code>45m</code>, or <code>1h</code>).",
+                    parse_mode=ParseMode.HTML,
+                )
+                return
+            context.user_data.pop("pending_snooze", None)
+            now_ts = int(time.time())
+            svc_date = pending["service_date"]
+            med_id = pending["med_id"]
+            slot_idx = int(pending["slot_index"])
+            scheduled_min = int(pending["scheduled_min"])
+            storage.log_dose(
+                tg_user.id, svc_date, med_id, slot_idx, scheduled_min, "snoozed",
+                actual_ts=now_ts, snooze_until_ts=now_ts + mins * 60,
+            )
+            local_target = now_local(user["tz"]) + timedelta(minutes=mins)
+            tz_label = tz_short_label(user["tz"], local_target)
+            spec = MED_BY_ID[med_id]
+            await msg.reply_text(
+                f"⏰ Postponed <b>{html.escape(spec.short_name)}</b> by <b>{mins} min</b> "
+                f"(will remind at <b>{local_target.strftime('%H:%M')} {tz_label}</b>).",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+
+        if user.get("onboarding_step") != "surgery_date":
             return
         raw = msg.text.strip()
         parsed: date | None = None
@@ -880,9 +949,11 @@ def build_application(config: Config, storage: Storage) -> Application:
                 await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
                 return
 
-            # Dose actions: d:<t|s|z>:<yymmdd>:<med_code>:<slot_index>
+            # Dose actions: d:<t|s|z|p|c|b>:<yymmdd>:<med_code>:<slot_index>[:<minutes>]
             if data.startswith("d:"):
-                _, act, dcode, mcode, slot_s = data.split(":")
+                parts = data.split(":")
+                act, dcode, mcode, slot_s = parts[1], parts[2], parts[3], parts[4]
+                custom_mins = int(parts[5]) if len(parts) > 5 else 15
                 svc_date = _from_date_code(dcode)
                 med_id = CODE_TO_MED[mcode]
                 slot_idx = int(slot_s)
@@ -903,6 +974,40 @@ def build_application(config: Config, storage: Storage) -> Application:
                     if tab.med_id == med_id and tab.slot_index == slot_idx:
                         scheduled_min = tab.nominal_min
 
+                # Show postpone duration picker (user chooses exact minutes)
+                if act == "p":
+                    await q.answer()
+                    await q.edit_message_reply_markup(reply_markup=_postpone_picker_keyboard(dcode, mcode, slot_idx))
+                    return
+
+                # Back from postpone picker -> restore original buttons
+                if act == "b":
+                    await q.answer()
+                    if spec.kind == "drop" and owning_session:
+                        _, kb = format_session_card(owning_session, int(user["drop_gap_min"]))
+                    else:
+                        tab_ev = next((t for t in schedule_before.tablet_events if t.med_id == med_id and t.slot_index == slot_idx), None)
+                        summary = next((s for s in schedule_before.summaries if s.med_id == med_id), None)
+                        _, kb = format_tablet_card(tab_ev, summary.remaining if summary else None) if tab_ev else ("", InlineKeyboardMarkup([]))
+                    await q.edit_message_reply_markup(reply_markup=kb)
+                    return
+
+                # Custom postpone duration prompt
+                if act == "c":
+                    context.user_data["pending_snooze"] = {
+                        "service_date": svc_date,
+                        "med_id": med_id,
+                        "slot_index": slot_idx,
+                        "scheduled_min": scheduled_min,
+                    }
+                    await q.answer()
+                    await q.message.reply_text(  # type: ignore[union-attr]
+                        f"⏰ How many minutes should I postpone <b>{html.escape(spec.short_name)}</b>?\n"
+                        "<i>Reply with a number (e.g. <code>20</code>, <code>45m</code>, or <code>1h</code>).</i>",
+                        parse_mode=ParseMode.HTML,
+                    )
+                    return
+
                 now_ts = int(time.time())
                 if act == "t":
                     storage.log_dose(uid, svc_date, med_id, slot_idx, scheduled_min, "taken", actual_ts=now_ts)
@@ -911,11 +1016,19 @@ def build_application(config: Config, storage: Storage) -> Application:
                     storage.log_dose(uid, svc_date, med_id, slot_idx, scheduled_min, "skipped", actual_ts=now_ts)
                     await q.answer(f"⏭ {spec.short_name} skipped")
                 elif act == "z":
+                    mins = max(1, min(240, custom_mins))
                     storage.log_dose(
                         uid, svc_date, med_id, slot_idx, scheduled_min, "snoozed",
-                        actual_ts=now_ts, snooze_until_ts=now_ts + 15 * 60,
+                        actual_ts=now_ts, snooze_until_ts=now_ts + mins * 60,
                     )
-                    await q.answer("⏰ Snoozed 15 minutes")
+                    local_target = now_local(user["tz"]) + timedelta(minutes=mins)
+                    tz_label = tz_short_label(user["tz"], local_target)
+                    await q.answer(f"⏰ Postponed {mins} min")
+                    await q.edit_message_text(
+                        f"⏰ Postponed <b>{html.escape(spec.short_name)}</b> by <b>{mins} min</b> "
+                        f"(will remind at <b>{local_target.strftime('%H:%M')} {tz_label}</b>).",
+                        parse_mode=ParseMode.HTML,
+                    )
                     return
 
                 schedule_after = _build_schedule_for_date(storage, user, svc_date)

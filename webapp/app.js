@@ -203,21 +203,74 @@
     }
   }
 
-  async function logDose(medId, slotIndex, action) {
+  function showPostponeSheet(medId, slotIndex, label) {
+    let selectedMins = 15;
+    const presets = [
+      { label: "5m", mins: 5 },
+      { label: "10m", mins: 10 },
+      { label: "15m", mins: 15 },
+      { label: "30m", mins: 30 },
+      { label: "45m", mins: 45 },
+      { label: "1h", mins: 60 },
+      { label: "2h", mins: 120 },
+    ];
+    const render = () => {
+      openSheet(`
+        <p class="card-kicker">Postpone Dose</p>
+        <h2 class="card-title">How long to postpone${label ? ` ${esc(label)}` : ""}?</h2>
+        <div class="chip-row">
+          ${presets.map((p) => `<button type="button" class="chip ${selectedMins === p.mins ? "selected" : ""}" data-pmin="${p.mins}">${esc(p.label)}</button>`).join("")}
+        </div>
+        <div class="field-group" style="margin-top:14px">
+          <label class="field-label" for="postpone-custom-min">Custom minutes (1–240)</label>
+          <input id="postpone-custom-min" class="input" type="number" min="1" max="240" value="${selectedMins}">
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-primary grow-2" id="postpone-confirm">Postpone ${selectedMins} min</button>
+          <button type="button" class="btn btn-ghost" id="postpone-cancel">Cancel</button>
+        </div>
+      `);
+      document.querySelectorAll("[data-pmin]").forEach((btn) => {
+        btn.onclick = () => {
+          selectedMins = Number(btn.dataset.pmin);
+          render();
+        };
+      });
+      $("postpone-custom-min").oninput = (e) => {
+        const v = Number(e.target.value);
+        if (v >= 1 && v <= 240) {
+          selectedMins = Math.round(v);
+          $("postpone-confirm").textContent = `Postpone ${selectedMins} min`;
+        }
+      };
+      $("postpone-cancel").onclick = closeSheet;
+      $("postpone-confirm").onclick = async () => {
+        const raw = Number($("postpone-custom-min").value);
+        const mins = Math.max(1, Math.min(240, Math.round(raw || selectedMins)));
+        closeSheet();
+        await logDose(medId, slotIndex, "snooze", mins);
+      };
+    };
+    render();
+  }
+
+  async function logDose(medId, slotIndex, action, minutes = 15) {
     try {
       haptic(action === "taken" ? "success" : "light");
-      const res = await api("/api/dose", {
+      const payload = {
         med_id: medId,
         slot_index: slotIndex,
         action,
         service_date: state.service_date,
-      });
+      };
+      if (action === "snooze") payload.minutes = minutes;
+      const res = await api("/api/dose", payload);
       const shift = res.suggest_shift;
       delete res.suggest_shift;
       state = res;
       renderAll();
       if (action === "taken") toast("Logged!");
-      else if (action === "snooze") toast("Snoozed 15 min");
+      else if (action === "snooze") toast(`Postponed ${minutes} min`);
       else if (action === "skipped") toast("Marked skipped");
       if (shift) showShiftConfirmSheet(shift);
     } catch (err) {
@@ -388,7 +441,7 @@
           ${nextItem ? `
             <div class="btn-row">
               <button type="button" class="btn btn-primary grow-2" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:taken">✓ Done ${esc(nextItem.short_name)}</button>
-              <button type="button" class="btn" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:snooze">+15m</button>
+              <button type="button" class="btn" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:snooze">Postpone</button>
               <button type="button" class="btn btn-ghost" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:skipped">Skip</button>
             </div>` : ""}
         </div>`;
@@ -402,7 +455,7 @@
           <p class="small muted">${esc(nextTab.dose_text)} · ${esc(nextTab.instruction)} · <b>${sum ? sum.remaining : 0} ${unit} left</b></p>
           <div class="btn-row">
             <button type="button" class="btn btn-amber grow-2" data-dose="${esc(nextTab.med_id)}:${nextTab.slot_index}:taken">✓ Taken</button>
-            <button type="button" class="btn" data-dose="${esc(nextTab.med_id)}:${nextTab.slot_index}:snooze">+15m</button>
+            <button type="button" class="btn" data-dose="${esc(nextTab.med_id)}:${nextTab.slot_index}:snooze">Postpone</button>
             <button type="button" class="btn btn-ghost" data-dose="${esc(nextTab.med_id)}:${nextTab.slot_index}:skipped">Skip</button>
           </div>
         </div>`;
@@ -512,6 +565,11 @@
     el.querySelectorAll("[data-dose]").forEach((btn) => {
       btn.onclick = () => {
         const [medId, slot, action] = btn.dataset.dose.split(":");
+        if (action === "snooze") {
+          const sum = state.summaries.find((s) => s.med_id === medId);
+          showPostponeSheet(medId, Number(slot), sum ? sum.short_name : "");
+          return;
+        }
         logDose(medId, Number(slot), action);
       };
     });

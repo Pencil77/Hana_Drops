@@ -87,7 +87,7 @@ async def run_scheduler_tick(
         mc = MED_TO_CODE[med_id]
         kb = InlineKeyboardMarkup([[
             InlineKeyboardButton(f"✅ Done {spec.short_name}", callback_data=f"d:t:{dc}:{mc}:{slot_idx}"),
-            InlineKeyboardButton("⏰ +15m", callback_data=f"d:z:{dc}:{mc}:{slot_idx}"),
+            InlineKeyboardButton("⏰ Postpone", callback_data=f"d:p:{dc}:{mc}:{slot_idx}"),
             InlineKeyboardButton("⏭ Skip", callback_data=f"d:s:{dc}:{mc}:{slot_idx}"),
         ]])
         msg_id = await _safe_send(
@@ -115,7 +115,7 @@ async def run_scheduler_tick(
         icon = "💧" if spec.kind == "drop" else "💊"
         kb = InlineKeyboardMarkup([[
             InlineKeyboardButton(f"✅ Done {spec.short_name}", callback_data=f"d:t:{dc}:{mc}:{slot_idx}"),
-            InlineKeyboardButton("⏰ +15m", callback_data=f"d:z:{dc}:{mc}:{slot_idx}"),
+            InlineKeyboardButton("⏰ Postpone", callback_data=f"d:p:{dc}:{mc}:{slot_idx}"),
             InlineKeyboardButton("⏭ Skip", callback_data=f"d:s:{dc}:{mc}:{slot_idx}"),
         ]])
         msg_id = await _safe_send(

@@ -195,3 +195,22 @@ def test_current_ist_time_distinguishes_earlier_vs_due_now_vs_upcoming():
     assert focus2.nominal_time == "18:35"
     assert any(s.nominal_time == "17:00" for s in earlier2)
 
+
+def test_postpone_duration_parser_and_callback_length():
+    from hana_drops.bot import _parse_minutes_input, _postpone_picker_keyboard
+
+    assert _parse_minutes_input("20") == 20
+    assert _parse_minutes_input("45m") == 45
+    assert _parse_minutes_input("1h") == 60
+    assert _parse_minutes_input("2 h") == 120
+    assert _parse_minutes_input("30min") == 30
+    assert _parse_minutes_input("0") is None
+    assert _parse_minutes_input("300") is None
+    assert _parse_minutes_input("abc") is None
+
+    kb = _postpone_picker_keyboard("261230", "fl", 12)
+    for row in kb.inline_keyboard:
+        for btn in row:
+            assert len(btn.callback_data.encode("utf-8")) <= 64
+
+
