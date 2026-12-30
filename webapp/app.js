@@ -27,12 +27,27 @@
     } catch (_) {}
   }
 
-  function toast(msg) {
+  function toast(msg, onUndo = null, durationMs = 2600) {
     const el = $("toast");
-    el.textContent = msg;
+    el.innerHTML = "";
+    const span = document.createElement("span");
+    span.textContent = msg;
+    el.appendChild(span);
+    if (typeof onUndo === "function") {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "toast-undo-btn";
+      btn.textContent = "↩ Undo";
+      btn.onclick = async () => {
+        clearTimeout(toast._t);
+        el.classList.add("hidden");
+        await onUndo();
+      };
+      el.appendChild(btn);
+    }
     el.classList.remove("hidden");
     clearTimeout(toast._t);
-    toast._t = setTimeout(() => el.classList.add("hidden"), 2600);
+    toast._t = setTimeout(() => el.classList.add("hidden"), durationMs);
   }
 
   function applyTheme(user) {
@@ -268,11 +283,20 @@
       const shift = res.suggest_shift;
       delete res.suggest_shift;
       state = res;
+      const sum = (state.summaries || []).find((s) => s.med_id === medId);
+      const medLabel = sum ? sum.short_name : "Dose";
       renderAll();
-      if (action === "taken") toast("Timer started!");
-      else if (action === "already_taken") toast("Marked already taken");
-      else if (action === "snooze") toast(`Postponed ${minutes} min`);
-      else if (action === "skipped") toast("Marked skipped");
+      if (action === "taken") {
+        toast(`${medLabel} started`, () => logDose(medId, slotIndex, "reset"), 8000);
+      } else if (action === "already_taken") {
+        toast(`${medLabel} marked done`, () => logDose(medId, slotIndex, "reset"), 8000);
+      } else if (action === "reset") {
+        toast(`Undid ${medLabel}`);
+      } else if (action === "snooze") {
+        toast(`Postponed ${minutes} min`, () => logDose(medId, slotIndex, "reset"), 8000);
+      } else if (action === "skipped") {
+        toast(`Skipped ${medLabel}`, () => logDose(medId, slotIndex, "reset"), 8000);
+      }
       if (shift) showShiftConfirmSheet(shift);
     } catch (err) {
       toast(`Error: ${err.message}`);
@@ -481,7 +505,9 @@
                   ${it.is_lubricant && nextSess.items.length > 1 ? `<span class="badge drop">last</span>` : ""}
                   ${it.med_id === "flurisone" ? `<span class="small muted">shake well</span>` : ""}
                 </div>
-                <span class="badge ${it.status === "taken" ? "ok" : ""}">${it.status === "taken" ? "✓ Done" : it.status === "skipped" ? "Skipped" : "Due"}</span>
+                ${it.status === "taken" || it.status === "skipped"
+                  ? `<button type="button" class="queue-undo-btn" data-dose="${esc(it.med_id)}:${it.slot_index}:reset">↩ Undo</button>`
+                  : `<span class="badge">Due</span>`}
               </div>
             `).join("")}
           </div>
@@ -537,6 +563,7 @@
         title: s.items.map((i) => i.short_name).join(" → "),
         sub: `${s.items.filter((i) => i.status === "taken").length}/${s.items.length} done`,
         actionItem: s.items.find((i) => i.status === "pending" || i.status === "snoozed"),
+        undoItems: s.items.filter((i) => i.status === "taken" || i.status === "skipped"),
       })),
       ...state.tablet_events.map((t) => ({
         min: t.nominal_min,
@@ -547,6 +574,7 @@
         title: t.name,
         sub: `Dose ${t.dose_number}/${t.total_doses} · ${t.remaining_after_done} left after`,
         actionItem: (t.status === "pending" || t.status === "snoozed") ? t : null,
+        undoItems: (t.status === "taken" || t.status === "skipped") ? [t] : [],
       })),
     ].sort((a, b) => a.min - b.min);
 
@@ -568,6 +596,9 @@
           : !it.done && it.rel === "earlier"
             ? ` <span class="badge warn">Earlier</span>`
             : "";
+      const undoChips = (it.undoItems || []).length
+        ? `<div class="chip-row" style="margin-top:6px">${it.undoItems.map((u) => `<button type="button" class="queue-undo-btn" data-dose="${esc(u.med_id)}:${u.slot_index}:reset">↩ Undo ${esc(u.short_name)}</button>`).join("")}</div>`
+        : "";
       return `
         <div class="timeline-row ${it.done ? "done" : ""}">
           <div>
@@ -575,6 +606,7 @@
             <span class="badge ${it.kind}">${it.kind === "drop" ? "💧 Drops" : "💊 Tablet"}</span>${stateTag}
             <div style="margin-top:4px;font-weight:600">${esc(it.title)}</div>
             <div class="small muted">${esc(it.sub)}</div>
+            ${undoChips}
           </div>
           ${statusBadge}
         </div>`;

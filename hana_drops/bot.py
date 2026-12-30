@@ -725,6 +725,37 @@ def build_application(config: Config, storage: Storage) -> Application:
         tg_user = update.effective_user
         if not msg or not tg_user:
             return
+        user = storage.get_user(tg_user.id)
+        if user and user.get("surgery_date"):
+            today_iso = now_local(user["tz"]).date().isoformat()
+            sched = _build_schedule_for_date(storage, user, today_iso)
+            dc = _date_code(today_iso)
+            done_items = [
+                (s.nominal_time, i)
+                for s in sched.drop_sessions
+                for i in s.items
+                if i.status in ("taken", "skipped")
+            ] + [
+                (t.nominal_time, t)
+                for t in sched.tablet_events
+                if t.status in ("taken", "skipped")
+            ]
+            if done_items:
+                rows = [
+                    [InlineKeyboardButton(
+                        f"↩ Undo {item.short_name} ({tlabel})",
+                        callback_data=f"d:u:{dc}:{MED_TO_CODE[item.med_id]}:{item.slot_index}",
+                    )]
+                    for tlabel, item in done_items[-10:]
+                ]
+                rows.append([InlineKeyboardButton("↩ Undo last action (incl. wake shift)", callback_data="undo:last")])
+                await msg.reply_text(
+                    "↩ <b>Tap any dose to undo it:</b>\n<i>Showing today's most recent logged doses.</i>",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(rows),
+                )
+                return
+
         res = storage.undo_last(tg_user.id)
         if not res:
             await msg.reply_text("Nothing to undo.")
@@ -1039,7 +1070,7 @@ def build_application(config: Config, storage: Storage) -> Application:
                 await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
                 return
 
-            # Dose actions: d:<t|a|s|z|p|c|b>:<yymmdd>:<med_code>:<slot_index>[:<minutes>]
+            # Dose actions: d:<t|a|u|s|z|p|c|b>:<yymmdd>:<med_code>:<slot_index>[:<minutes>]
             if data.startswith("d:"):
                 parts = data.split(":")
                 act, dcode, mcode, slot_s = parts[1], parts[2], parts[3], parts[4]
@@ -1098,6 +1129,30 @@ def build_application(config: Config, storage: Storage) -> Application:
                         "<i>Reply with a number (e.g. <code>20</code>, <code>45m</code>, or <code>1h</code>).</i>",
                         parse_mode=ParseMode.HTML,
                     )
+                    return
+
+                if act == "u":
+                    storage.reset_dose(uid, svc_date, med_id, slot_idx)
+                    await q.answer(f"↩ Undid {spec.short_name}")
+                    rebuilt = _build_schedule_for_date(storage, user, svc_date)
+                    if spec.kind == "drop" and owning_session:
+                        us = next((s for s in rebuilt.drop_sessions if s.session_key == owning_session.session_key), None)
+                        if us:
+                            text, kb = format_session_card(
+                                us,
+                                int(user["drop_gap_min"]),
+                                recovery_day_num=rebuilt.recovery_day,
+                                cyclosporine_brand=str(user.get("cyclosporine_brand") or "cequa"),
+                                hold_sec=hold_sec,
+                                eye_close_min=eye_min,
+                            )
+                            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+                    else:
+                        ut = next((t for t in rebuilt.tablet_events if t.med_id == med_id and t.slot_index == slot_idx), None)
+                        sm = next((s for s in rebuilt.summaries if s.med_id == med_id), None)
+                        if ut:
+                            text, kb = format_tablet_card(ut, sm.remaining if sm else None)
+                            await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
                     return
 
                 now_ts = int(time.time())
@@ -1187,6 +1242,11 @@ def build_application(config: Config, storage: Storage) -> Application:
                                 text += f"\n\n✅ Marked <b>{html.escape(spec.short_name)}</b> as already taken."
                         elif act == "s" and next_pending and int(user["step_gap_pings"]):
                             text += f"\n<i>⏳ I'll ping you in {gap} min for {html.escape(next_pending.short_name)}.</i>"
+                        if act in ("t", "a", "s"):
+                            kb = InlineKeyboardMarkup([
+                                *kb.inline_keyboard,
+                                [InlineKeyboardButton(f"↩ Undo {spec.short_name}", callback_data=f"d:u:{dcode}:{mcode}:{slot_idx}")],
+                            ])
                         await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
                 else:
                     updated_tab = next(
@@ -1196,6 +1256,11 @@ def build_application(config: Config, storage: Storage) -> Application:
                     summary = next((s for s in schedule_after.summaries if s.med_id == med_id), None)
                     if updated_tab:
                         text, kb = format_tablet_card(updated_tab, summary.remaining if summary else None)
+                        if act in ("t", "a", "s"):
+                            kb = InlineKeyboardMarkup([
+                                *kb.inline_keyboard,
+                                [InlineKeyboardButton(f"↩ Undo {spec.short_name}", callback_data=f"d:u:{dcode}:{mcode}:{slot_idx}")],
+                            ])
                         await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
 
                 # Ask confirmation BEFORE shifting when first morning dose is logged late.

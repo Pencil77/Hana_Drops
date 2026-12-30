@@ -413,6 +413,28 @@ class Storage:
             ).fetchone()
         )  # type: ignore[return-value]
 
+    def reset_dose(
+        self,
+        user_id: int,
+        service_date: str,
+        med_id: str,
+        slot_index: int,
+    ) -> None:
+        """Undo a specific logged dose and cancel any pending eye/gap pings for it."""
+        self.conn.execute(
+            "DELETE FROM dose_logs WHERE user_id=? AND service_date=? AND med_id=? AND slot_index=?",
+            (user_id, service_date, med_id, slot_index),
+        )
+        self.conn.execute(
+            "UPDATE pending_eye_pings SET sent=1 WHERE user_id=? AND service_date=? AND med_id=? AND slot_index=?",
+            (user_id, service_date, med_id, slot_index),
+        )
+        self.conn.execute(
+            "UPDATE pending_gap_pings SET sent=1 WHERE user_id=? AND service_date=? AND next_med_id=? AND next_slot_index=?",
+            (user_id, service_date, med_id, slot_index),
+        )
+        self.conn.commit()
+
     def list_due_snoozes(self, now_ts: int) -> list[dict[str, Any]]:
         rows = self.conn.execute(
             """SELECT * FROM dose_logs
