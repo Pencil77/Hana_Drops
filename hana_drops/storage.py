@@ -420,11 +420,21 @@ class Storage:
         med_id: str,
         slot_index: int,
     ) -> None:
-        """Undo a specific logged dose and cancel any pending eye/gap pings for it."""
+        """Undo a specific logged dose and cancel any pending eye/gap pings for or triggered by it."""
         self.conn.execute(
             "DELETE FROM dose_logs WHERE user_id=? AND service_date=? AND med_id=? AND slot_index=?",
             (user_id, service_date, med_id, slot_index),
         )
+        # Cancel any gap ping that was queued by this drop's eye-open record.
+        linked = self.conn.execute(
+            "SELECT next_med_id, next_due_ts FROM pending_eye_pings WHERE user_id=? AND service_date=? AND med_id=? AND slot_index=?",
+            (user_id, service_date, med_id, slot_index),
+        ).fetchone()
+        if linked and linked["next_med_id"]:
+            self.conn.execute(
+                "UPDATE pending_gap_pings SET sent=1 WHERE user_id=? AND service_date=? AND next_med_id=? AND due_ts=?",
+                (user_id, service_date, linked["next_med_id"], linked["next_due_ts"]),
+            )
         self.conn.execute(
             "UPDATE pending_eye_pings SET sent=1 WHERE user_id=? AND service_date=? AND med_id=? AND slot_index=?",
             (user_id, service_date, med_id, slot_index),

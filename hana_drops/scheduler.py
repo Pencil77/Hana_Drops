@@ -109,6 +109,10 @@ async def run_scheduler_tick(
         user = storage.get_user(uid)
         if not user or user.get("paused"):
             continue
+        # Never fire a stale gap ping (e.g. overdue after downtime or from an obsolete past session).
+        if ts - int(gp["due_ts"]) > 15 * 60:
+            continue
+
         day_logs = storage.get_day_logs(uid, svc_date)
         existing = day_logs.get((med_id, slot_idx))
         if existing and existing.get("status") in ("taken", "skipped"):

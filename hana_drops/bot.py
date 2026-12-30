@@ -1211,12 +1211,9 @@ def build_application(config: Config, storage: Storage) -> Application:
                                 next_med_id=next_pending.med_id if next_pending else None,
                                 next_due_ts=next_due_ts,
                             )
-                        elif act == "s" and next_pending and int(user["step_gap_pings"]):
-                            storage.schedule_gap_ping(
-                                uid, svc_date, updated_sess.session_key,
-                                next_pending.med_id, next_pending.slot_index,
-                                now_ts + gap * 60,
-                            )
+                        elif act == "s":
+                            # Skipping a drop (especially from an earlier window) must NOT queue a stale 5m gap ping.
+                            pass
                         text, kb = format_session_card(
                             updated_sess,
                             gap,
@@ -1240,8 +1237,8 @@ def build_application(config: Config, storage: Storage) -> Application:
                                 text += f"\n\n✅ Marked <b>{html.escape(spec.short_name)}</b> as already taken. Next: <b>{html.escape(next_pending.short_name)}</b>."
                             else:
                                 text += f"\n\n✅ Marked <b>{html.escape(spec.short_name)}</b> as already taken."
-                        elif act == "s" and next_pending and int(user["step_gap_pings"]):
-                            text += f"\n<i>⏳ I'll ping you in {gap} min for {html.escape(next_pending.short_name)}.</i>"
+                        elif act == "s":
+                            pass
                         if act in ("t", "a", "s"):
                             kb = InlineKeyboardMarkup([
                                 *kb.inline_keyboard,

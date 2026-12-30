@@ -339,6 +339,8 @@ def create_web_app(config: Config, storage: Storage, *, webapp_dir: Path = WEBAP
             base_ts = now_ts + hold_sec
             nxt = updated_sess.first_pending if updated_sess else None
             next_due_ts: int | None = None
+            # Only explicit "taken" (Apply Now) schedules hold/eyes-closed + next-drop gap pings.
+            # Skipping or marking "already_taken" on a past session must never trigger stale follow-ups.
             if action == "taken":
                 if nxt and int(user["step_gap_pings"]):
                     next_due_ts = base_ts + gap * 60
@@ -351,10 +353,6 @@ def create_web_app(config: Config, storage: Storage, *, webapp_dir: Path = WEBAP
                     due_ts=base_ts + eye_min * 60,
                     next_med_id=nxt.med_id if nxt else None,
                     next_due_ts=next_due_ts,
-                )
-            elif nxt and int(user["step_gap_pings"]):
-                storage.schedule_gap_ping(
-                    uid, svc_date, updated_sess.session_key, nxt.med_id, nxt.slot_index, now_ts + gap * 60
                 )
 
         payload = _build_state_payload(storage, user, svc_date)
