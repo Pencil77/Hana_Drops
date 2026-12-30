@@ -489,7 +489,14 @@
               <button type="button" class="btn btn-primary grow-2" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:taken">💧 Taking ${esc(nextItem.short_name)}</button>
               <button type="button" class="btn" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:snooze">Postpone</button>
               <button type="button" class="btn btn-ghost" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:skipped">Skip</button>
-            </div>` : ""}
+            </div>
+            ${state.recovery_day >= 6 && nextItem.med_id === "cequa" && (state.user.cyclosporine_brand || "cequa") !== "cizia" ? `
+              <div class="btn-row"><button type="button" class="btn" id="hero-switch-cizia">🔄 Switched to Cizia (no fridge)</button></div>` : ""}
+            ${state.recovery_day >= 6 && nextItem.med_id === "nevanac" ? `
+              <div class="btn-row"><button type="button" class="btn btn-ghost" id="hero-fin-nevanac">🏁 Nevanac bottle finished — stop</button></div>` : ""}
+            ${state.recovery_day >= 6 && nextItem.med_id === "ducira_gel" ? `
+              <div class="btn-row"><button type="button" class="btn btn-ghost" id="hero-fin-ducira">🏁 Ducira tube finished — stop</button></div>` : ""}
+          ` : ""}
         </div>`;
     } else if (nextTab) {
       const sum = state.summaries.find((s) => s.med_id === nextTab.med_id);
@@ -620,6 +627,30 @@
         logDose(medId, Number(slot), action);
       };
     });
+    if ($("hero-switch-cizia")) {
+      $("hero-switch-cizia").onclick = async () => {
+        haptic("success");
+        state = await api("/api/settings", { cyclosporine_brand: "cizia" });
+        renderAll();
+        toast("Switched to Cizia (room temp)");
+      };
+    }
+    if ($("hero-fin-nevanac")) {
+      $("hero-fin-nevanac").onclick = async () => {
+        haptic("light");
+        state = await api("/api/med-override", { med_id: "nevanac", paused: true, custom_note: "finished" });
+        renderAll();
+        toast("Nevanac marked finished");
+      };
+    }
+    if ($("hero-fin-ducira")) {
+      $("hero-fin-ducira").onclick = async () => {
+        haptic("light");
+        state = await api("/api/med-override", { med_id: "ducira_gel", paused: true, custom_note: "finished" });
+        renderAll();
+        toast("Ducira Gel marked finished");
+      };
+    }
     startGapCountdown();
   }
 
@@ -659,15 +690,27 @@
                 </div>
               </div>` : ""}
             <div class="chip-row">
+              ${s.med_id === "cequa" ? `
+                <button type="button" class="chip ${(state.user.cyclosporine_brand || "cequa") === "cequa" ? "selected" : ""}" data-brand="cequa">Cequa (fridge)</button>
+                <button type="button" class="chip ${(state.user.cyclosporine_brand || "cequa") === "cizia" ? "selected" : ""}" data-brand="cizia">Cizia (no fridge)</button>
+              ` : ""}
               ${s.duration_choices.length > 1 ? s.duration_choices.map((d) => `
                 <button type="button" class="chip ${s.duration_days === d ? "selected" : ""}" data-dur="${esc(s.med_id)}:${d}">${d >= 60 ? `${Math.round(d / 30)} mo (${d}d)` : `${d} days`}</button>
               `).join("") : ""}
-              <button type="button" class="chip ${s.paused ? "selected" : ""}" data-mpause="${esc(s.med_id)}:${s.paused ? 0 : 1}">${s.paused ? "Resume med" : "Pause med"}</button>
+              <button type="button" class="chip ${s.paused ? "selected" : ""}" data-mpause="${esc(s.med_id)}:${s.paused ? 0 : 1}">${s.paused ? "Resume med" : (s.med_id === "nevanac" || s.med_id === "ducira_gel") ? "Bottle/tube finished" : "Pause med"}</button>
             </div>
           </div>`;
       }).join("")}
     `;
 
+    el.querySelectorAll("[data-brand]").forEach((btn) => {
+      btn.onclick = async () => {
+        haptic("light");
+        state = await api("/api/settings", { cyclosporine_brand: btn.dataset.brand });
+        renderAll();
+        toast(`Switched to ${btn.dataset.brand === "cizia" ? "Cizia (room temp)" : "Cequa (fridge)"}`);
+      };
+    });
     el.querySelectorAll("[data-dur]").forEach((btn) => {
       btn.onclick = async () => {
         const [medId, d] = btn.dataset.dur.split(":");

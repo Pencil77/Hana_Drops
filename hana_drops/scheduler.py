@@ -211,7 +211,12 @@ async def run_scheduler_tick(
                         stale_items.append(f"💧 {session.nominal_time} drops")
                     continue
                 if storage.mark_notified(uid, svc_date, event_key):
-                    text, kb = format_session_card(session, int(user["drop_gap_min"]))
+                    text, kb = format_session_card(
+                        session,
+                        int(user["drop_gap_min"]),
+                        recovery_day_num=schedule.recovery_day,
+                        cyclosporine_brand=str(user.get("cyclosporine_brand") or "cequa"),
+                    )
                     msg_id = await _safe_send(bot, uid, text, reply_markup=kb)
                     if msg_id is not None:
                         sent_count += 1

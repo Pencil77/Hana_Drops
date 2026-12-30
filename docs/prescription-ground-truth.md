@@ -63,4 +63,15 @@
 7. **Driving:** Start driving only when comfortable with vision, especially night driving *(printed sheet says "right driving")*.
 8. **Day 365+ Annual Check-up:** Once-a-year routine complete eye check-up is important for life.
 - **Eye Protection:** Use polarized / UV-protected goggles for eye protection.
-- **Emergency:** For any medical problem, contact your eye clinic immediately *(phone number redacted from this public repo)*.
+## 5. Day 6 Update (Bandage Contact Lens Removal)
+
+After bandage contact lens (BCL) removal around **Day 6**, the clinic updates the routine as follows *(product box photos intentionally omitted from this public repo)*:
+
+| # | Medication | Composition | Regimen | Notes |
+| :- | :--- | :--- | :--- | :--- |
+| 5b | **Cizia® Eye Drops** *(replaces Cequa)* | Cyclosporine Ophthalmic Solution `0.09% w/v` (5 ml) | **2×/day** *(same continuous course)* | Room-temperature alternative (**no refrigeration needed**). Switch from `Cequa` once the Cequa bottle finishes (`Day 6+` toggle in Bot & Mini App). |
+| 9 | **Ducira® Gel** *(new addition)* | Hydroxypropyl Methylcellulose (Hypromellose) Ophthalmic Gel `0.3% w/w` (10 g) | **2×/day — Morning & Night (`M–N`)** from **Day 6** | Pull lower eyelid gently and apply **like kajal**, **strictly LAST after `Trehalube`** (5-min gap + 3-min eyes-closed rest). Continue until tube finishes (default 60-day roadmap). |
+| 3b | **Nevanac eye drops** *(finish existing bottle)* | NSAID suspension | **3×/day** until bottle ends | No new refill issued at BCL removal. Active at 3×/day until the user taps **`Nevanac finished`** (`Day 6+` button in Bot & Mini App; 30-day safety cap). |
+
+> **Refilled on Day 6:** Fresh bottles of `Vigamox`, `FLURISONE`, and `Trehalube` continue unchanged on the same schedule.
+

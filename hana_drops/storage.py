@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS users (
     drop_gap_min INTEGER NOT NULL DEFAULT 5,
     drop_hold_sec INTEGER NOT NULL DEFAULT 7,
     eye_close_min INTEGER NOT NULL DEFAULT 3,
+    cyclosporine_brand TEXT NOT NULL DEFAULT 'cequa',
     step_gap_pings INTEGER NOT NULL DEFAULT 1,
     theme_mode TEXT NOT NULL DEFAULT 'comfort_dark',
     large_text INTEGER NOT NULL DEFAULT 0,
@@ -139,6 +140,8 @@ class Storage:
             self.conn.execute("ALTER TABLE users ADD COLUMN drop_hold_sec INTEGER NOT NULL DEFAULT 7")
         if "eye_close_min" not in cols:
             self.conn.execute("ALTER TABLE users ADD COLUMN eye_close_min INTEGER NOT NULL DEFAULT 3")
+        if "cyclosporine_brand" not in cols:
+            self.conn.execute("ALTER TABLE users ADD COLUMN cyclosporine_brand TEXT NOT NULL DEFAULT 'cequa'")
         self.conn.commit()
 
     def close(self) -> None:
@@ -202,6 +205,7 @@ class Storage:
             "drop_gap_min",
             "drop_hold_sec",
             "eye_close_min",
+            "cyclosporine_brand",
             "step_gap_pings",
             "theme_mode",
             "large_text",

@@ -107,15 +107,15 @@ MEDICATIONS: tuple[MedicationSpec, ...] = (
         kind="drop",
         role="NSAID suspension",
         dose_text="1 drop per eye",
-        printed_regimen="1 drop 3x/day for 15-20 days",
-        default_duration_days=15,
+        printed_regimen="1 drop 3x/day for 15-20 days (continue until bottle finishes)",
+        default_duration_days=30,
         min_duration_days=15,
-        max_duration_days=20,
-        duration_choices=(15, 20),
+        max_duration_days=30,
+        duration_choices=(15, 20, 30),
         phases=(
-            MedPhase(1, None, 3, label="3x/day"),
+            MedPhase(1, None, 3, label="3x/day (until bottle finished)"),
         ),
-        instruction="Shake bottle well before use if instructed on the bottle.",
+        instruction="Shake bottle well before use if instructed. Mark finished when bottle ends (Day 6+).",
     ),
     MedicationSpec(
         med_id="cequa",
@@ -123,9 +123,9 @@ MEDICATIONS: tuple[MedicationSpec, ...] = (
         name="Cequa E/D",
         short_name="Cequa",
         kind="drop",
-        role="Cyclosporine",
+        role="Cyclosporine 0.09%",
         dose_text="1 drop per eye",
-        printed_regimen="1 drop 2x/day for 4-6 months",
+        printed_regimen="1 drop 2x/day for 4-6 months (switch to Cizia when Cequa finishes)",
         default_duration_days=120,
         min_duration_days=120,
         max_duration_days=180,
@@ -133,7 +133,7 @@ MEDICATIONS: tuple[MedicationSpec, ...] = (
         phases=(
             MedPhase(1, None, 2, label="2x/day"),
         ),
-        instruction="Wait 5 min before applying Trehalube.",
+        instruction="Keep refrigerated. Wait 5 min before applying Trehalube.",
     ),
     MedicationSpec(
         med_id="trehalube",
@@ -152,12 +152,31 @@ MEDICATIONS: tuple[MedicationSpec, ...] = (
             MedPhase(1, 2, None, hourly=True, label="Hourly (Days 1-2)"),
             MedPhase(3, 180, 6, label="6x/day"),
         ),
-        instruction="Always apply LAST so it does not wash out medicated drops.",
+        instruction="Always apply LAST among drops so it does not wash out medicated drops.",
+        is_lubricant=True,
+    ),
+    MedicationSpec(
+        med_id="ducira_gel",
+        order=6,
+        name="Ducira Gel",
+        short_name="Ducira Gel",
+        kind="drop",
+        role="Lubricant gel (M-N)",
+        dose_text="Thin strip under lower lid",
+        printed_regimen="Hypromellose 0.3% gel 2x/day (Morning & Night) from Day 6 until tube finishes",
+        default_duration_days=65,
+        min_duration_days=30,
+        max_duration_days=180,
+        duration_choices=(35, 65, 95, 180),
+        phases=(
+            MedPhase(6, None, 2, label="2x/day Morning & Night (Day 6+)"),
+        ),
+        instruction="Pull lower eyelid gently and apply like kajal — strictly LAST after Trehalube.",
         is_lubricant=True,
     ),
     MedicationSpec(
         med_id="hifenac_p",
-        order=6,
+        order=7,
         name="Hifenac-P tablets",
         short_name="Hifenac-P",
         kind="tablet",
@@ -175,7 +194,7 @@ MEDICATIONS: tuple[MedicationSpec, ...] = (
     ),
     MedicationSpec(
         med_id="limcee",
-        order=7,
+        order=8,
         name="Limcee tablets",
         short_name="Limcee",
         kind="tablet",
@@ -194,7 +213,7 @@ MEDICATIONS: tuple[MedicationSpec, ...] = (
     ),
     MedicationSpec(
         med_id="biodee_60k",
-        order=8,
+        order=9,
         name="BIODEE 60K Cap",
         short_name="BIODEE 60K",
         kind="capsule",
@@ -217,7 +236,7 @@ MED_BY_ID: dict[str, MedicationSpec] = {m.med_id: m for m in MEDICATIONS}
 
 DROP_ORDER_NOTE = (
     "Multi-drop order (5 min apart): Vigamox -> FLURISONE (shake well) -> "
-    "Nevanac -> Cequa -> Trehalube (last)."
+    "Nevanac -> Cequa/Cizia -> Trehalube -> Ducira Gel (M-N, Day 6+, last)."
 )
 
 POST_OP_GUIDANCE: tuple[str, ...] = (
@@ -261,8 +280,11 @@ CARE_MILESTONES: tuple[CareMilestone, ...] = (
     CareMilestone(
         key="day_6",
         day=6,
-        title="Day 6 — Core Rest Window",
-        body="You are wrapping up the main 5-6 day rest period. Continue UV goggles outdoors and avoid rubbing.",
+        title="Day 6 — Contact Lens Removal Update",
+        body=(
+            "Core rest phase wrapping up. Start Ducira Gel (M-N, like kajal after Trehalube). "
+            "Tap 'Switched to Cizia' once Cequa finishes (no fridge needed), and tap 'Nevanac finished' once its bottle runs out."
+        ),
     ),
     CareMilestone(
         key="day_7",

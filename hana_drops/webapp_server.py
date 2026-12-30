@@ -451,6 +451,9 @@ def create_web_app(config: Config, storage: Storage, *, webapp_dir: Path = WEBAP
                 raise web.HTTPBadRequest(text="eye_close_min must be between 1 and 10")
             updates["eye_close_min"] = eye_m
 
+        if "cyclosporine_brand" in body and body["cyclosporine_brand"] in ("cequa", "cizia"):
+            updates["cyclosporine_brand"] = body["cyclosporine_brand"]
+
         if "step_gap_pings" in body:
             updates["step_gap_pings"] = 1 if body["step_gap_pings"] else 0
 

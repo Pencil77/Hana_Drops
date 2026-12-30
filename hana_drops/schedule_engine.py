@@ -299,11 +299,23 @@ def scheduled_oral_doses_before_day(spec: MedicationSpec, day: int, duration_day
     return sum(daily_dose_count(spec, d, duration_days) for d in range(1, min(day, duration_days + 1)))
 
 
+def _cyclosporine_display(spec: MedicationSpec, brand: str) -> tuple[str, str, str]:
+    if spec.med_id == "cequa" and brand == "cizia":
+        return (
+            "Cizia Eye Drops",
+            "Cizia",
+            "Room-temp Cyclosporine 0.09% (no fridge needed). Wait 5 min before Trehalube.",
+        )
+    return spec.name, spec.short_name, spec.instruction
+
+
 def compute_summaries(
     surgery_date: str,
     target_date: str,
     overrides: dict[str, dict[str, Any]],
     cumulative_counts: dict[str, dict[str, int]],
+    *,
+    cyclosporine_brand: str = "cequa",
 ) -> list[MedicationSummary]:
     s_date = date.fromisoformat(surgery_date)
     day = recovery_day(s_date, target_date)
@@ -349,16 +361,18 @@ def compute_summaries(
         if day > dur:
             days_left = 0
 
+        disp_name, disp_short, disp_instr = _cyclosporine_display(spec, cyclosporine_brand)
+
         results.append(
             MedicationSummary(
                 med_id=spec.med_id,
-                name=spec.name,
-                short_name=spec.short_name,
+                name=disp_name,
+                short_name=disp_short,
                 kind=spec.kind,
                 role=spec.role,
                 dose_text=spec.dose_text,
                 printed_regimen=spec.printed_regimen,
-                instruction=spec.instruction,
+                instruction=disp_instr,
                 safety_note=spec.safety_note,
                 duration_days=dur,
                 duration_choices=spec.duration_choices,
@@ -473,7 +487,10 @@ def build_daily_schedule(
             source="default",
         )
 
-    summaries = compute_summaries(surgery_date, target_date, overrides, cumulative_counts)
+    cyclo_brand = str(user.get("cyclosporine_brand") or "cequa")
+    summaries = compute_summaries(
+        surgery_date, target_date, overrides, cumulative_counts, cyclosporine_brand=cyclo_brand
+    )
     summary_by_id = {s.med_id: s for s in summaries}
 
     drop_events: list[ScheduledDose] = []
@@ -487,6 +504,8 @@ def build_daily_schedule(
         phase = active_phase(spec, day, dur)
         if phase is None:
             continue
+
+        disp_name, disp_short, disp_instr = _cyclosporine_display(spec, cyclo_brand)
 
         pref = (
             ov.get("preferred_start_min")
@@ -517,8 +536,8 @@ def build_daily_schedule(
                     ScheduledDose(
                         service_date=target_date,
                         med_id=spec.med_id,
-                        name=spec.name,
-                        short_name=spec.short_name,
+                        name=disp_name,
+                        short_name=disp_short,
                         kind=spec.kind,
                         order=spec.order,
                         slot_index=idx,
@@ -526,7 +545,7 @@ def build_daily_schedule(
                         nominal_min=slot_min,
                         guided_min=slot_min,
                         dose_text=spec.dose_text,
-                        instruction=spec.instruction,
+                        instruction=disp_instr,
                         is_lubricant=spec.is_lubricant,
                         status=status,
                         actual_ts=actual_ts,
@@ -768,6 +787,7 @@ def serialize_daily_schedule(schedule: DailySchedule, user: dict[str, Any]) -> d
             "drop_gap_min": int(user["drop_gap_min"]),
             "drop_hold_sec": int(user.get("drop_hold_sec", 7)),
             "eye_close_min": int(user.get("eye_close_min", 3)),
+            "cyclosporine_brand": str(user.get("cyclosporine_brand") or "cequa"),
             "step_gap_pings": bool(user["step_gap_pings"]),
             "theme_mode": user["theme_mode"],
             "large_text": bool(user["large_text"]),

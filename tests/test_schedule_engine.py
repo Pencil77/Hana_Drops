@@ -107,8 +107,9 @@ def test_biodee_60k_strictly_weekly_safety_regression():
 
 def test_lower_bound_defaults_and_taper_boundaries():
     assert MED_BY_ID["vigamox"].default_duration_days == 15
-    assert MED_BY_ID["nevanac"].default_duration_days == 15
+    assert MED_BY_ID["nevanac"].default_duration_days == 30  # active until marked finished (30d ceiling)
     assert MED_BY_ID["cequa"].default_duration_days == 120
+    assert MED_BY_ID["ducira_gel"].default_duration_days == 65
     assert MED_BY_ID["hifenac_p"].default_duration_days == 2
     assert total_prescribed_doses(MED_BY_ID["hifenac_p"], 2) == 4
     assert total_prescribed_doses(MED_BY_ID["hifenac_p"], 3) == 6
@@ -194,6 +195,37 @@ def test_current_ist_time_distinguishes_earlier_vs_due_now_vs_upcoming():
     assert kind2 == "upcoming"
     assert focus2.nominal_time == "18:35"
     assert any(s.nominal_time == "17:00" for s in earlier2)
+
+
+def test_day6_cizia_switch_and_ducira_gel_last():
+    u_cequa = _user("2026-12-21", cyclosporine_brand="cequa")
+    # Day 5: Ducira Gel must NOT be active yet
+    d5 = build_daily_schedule(u_cequa, {}, None, {}, {}, "2026-12-25")
+    assert all(i.med_id != "ducira_gel" for s in d5.drop_sessions for i in s.items)
+
+    # Day 6 (BCL removal): Ducira Gel starts strictly M-N LAST after Trehalube
+    d6 = build_daily_schedule(u_cequa, {}, None, {}, {}, "2026-12-26")
+    morning = d6.drop_sessions[0]
+    night = d6.drop_sessions[-1]
+    assert [i.med_id for i in morning.items] == [
+        "vigamox", "flurisone", "nevanac", "cequa", "trehalube", "ducira_gel"
+    ]
+    assert [format_min(i.guided_min) for i in morning.items] == [
+        "09:00", "09:05", "09:10", "09:15", "09:20", "09:25"
+    ]
+    assert night.items[-1].med_id == "ducira_gel"
+    assert night.items[-2].med_id == "trehalube"
+    # Mid-day sessions must NOT contain Ducira Gel
+    mid_items = [i.med_id for s in d6.drop_sessions[1:-1] for i in s.items]
+    assert "ducira_gel" not in mid_items
+
+    # Switching to Cizia replaces Cequa display name in-place with zero duplicate slots
+    u_cizia = _user("2026-12-21", cyclosporine_brand="cizia")
+    d6_cizia = build_daily_schedule(u_cizia, {}, None, {}, {}, "2026-12-26")
+    cyc = [i for i in d6_cizia.drop_sessions[0].items if i.med_id == "cequa"]
+    assert len(cyc) == 1
+    assert cyc[0].name == "Cizia Eye Drops"
+    assert cyc[0].short_name == "Cizia"
 
 
 def test_postpone_duration_parser_and_callback_length():

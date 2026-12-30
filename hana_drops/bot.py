@@ -69,6 +69,7 @@ MED_TO_CODE = {
     "nevanac": "nv",
     "cequa": "cq",
     "trehalube": "tr",
+    "ducira_gel": "dg",
     "hifenac_p": "hp",
     "limcee": "lm",
     "biodee_60k": "bd",
@@ -138,7 +139,13 @@ def _parse_minutes_input(raw: str) -> int | None:
     return mins if 1 <= mins <= 240 else None
 
 
-def format_session_card(session: DropSession, drop_gap_min: int) -> tuple[str, InlineKeyboardMarkup]:
+def format_session_card(
+    session: DropSession,
+    drop_gap_min: int,
+    *,
+    recovery_day_num: int = 1,
+    cyclosporine_brand: str = "cequa",
+) -> tuple[str, InlineKeyboardMarkup]:
     next_item = session.first_pending
     header = f"💧 <b>Eye Drop Session · {session.nominal_time}</b>"
     if len(session.items) > 1:
@@ -152,6 +159,8 @@ def format_session_card(session: DropSession, drop_gap_min: int) -> tuple[str, I
             extra = " · <i>shake well</i>"
         elif item.med_id == "nevanac":
             extra = " · <i>shake if instructed</i>"
+        elif item.med_id == "ducira_gel":
+            extra = " · <i>kajal/last</i>"
         elif item.is_lubricant and len(session.items) > 1:
             extra = " · <i>last</i>"
         tag = f"<b>{html.escape(item.short_name)}</b>" if item == next_item else html.escape(item.short_name)
@@ -164,11 +173,21 @@ def format_session_card(session: DropSession, drop_gap_min: int) -> tuple[str, I
         si = next_item.slot_index
         lines.append("")
         lines.append(f"Next: <b>{html.escape(next_item.name)}</b> — {html.escape(next_item.dose_text)}")
+        if next_item.med_id == "ducira_gel":
+            lines.append("<i>Pull lower eyelid gently and apply like kajal.</i>")
         rows.append([
             InlineKeyboardButton(f"💧 Taking {next_item.short_name}", callback_data=f"d:t:{dc}:{mc}:{si}"),
             InlineKeyboardButton("⏰ Postpone", callback_data=f"d:p:{dc}:{mc}:{si}"),
             InlineKeyboardButton("⏭ Skip", callback_data=f"d:s:{dc}:{mc}:{si}"),
         ])
+        # Day 6+ bottle-lifecycle buttons (contact lens removal phase)
+        if recovery_day_num >= 6:
+            if next_item.med_id == "nevanac":
+                rows.append([InlineKeyboardButton("🏁 Nevanac finished — stop", callback_data=f"fin:nv:{dc}")])
+            elif next_item.med_id == "cequa" and cyclosporine_brand != "cizia":
+                rows.append([InlineKeyboardButton("🔄 Switched to Cizia (no fridge)", callback_data=f"sw:cizia:{dc}")])
+            elif next_item.med_id == "ducira_gel":
+                rows.append([InlineKeyboardButton("🏁 Ducira tube finished — stop", callback_data=f"fin:dg:{dc}")])
     else:
         lines.append("")
         lines.append("✨ <b>Session complete!</b>")
@@ -343,6 +362,7 @@ def _tablets_text(storage: Storage, user: dict[str, Any], target_date: str) -> s
         target_date,
         storage.get_overrides(int(user["user_id"])),
         storage.get_cumulative_counts(int(user["user_id"])),
+        cyclosporine_brand=str(user.get("cyclosporine_brand") or "cequa"),
     )
     lines = ["💊 <b>Tablets &amp; Capsules Remaining</b>", ""]
     for s in summaries:
@@ -367,6 +387,7 @@ def _course_text(storage: Storage, user: dict[str, Any], target_date: str) -> st
         target_date,
         storage.get_overrides(int(user["user_id"])),
         storage.get_cumulative_counts(int(user["user_id"])),
+        cyclosporine_brand=str(user.get("cyclosporine_brand") or "cequa"),
     )
     day = recovery_day(user["surgery_date"], target_date)
     lines = [
@@ -944,6 +965,53 @@ def build_application(config: Config, storage: Storage) -> Application:
                 )
                 return
 
+            # Day 6+ bottle switch: Cequa -> Cizia (room temp) or back
+            if data.startswith("sw:"):
+                parts = data.split(":")
+                brand = parts[1]
+                if brand in ("cequa", "cizia"):
+                    user = storage.update_user(uid, cyclosporine_brand=brand) or user
+                    label = "Cizia Eye Drops (room temp, no fridge)" if brand == "cizia" else "Cequa E/D (keep refrigerated)"
+                    await q.answer(f"Switched to {brand.title()}!")
+                    await q.edit_message_text(
+                        f"🔄 Switched your 2×/day cyclosporine reminder to <b>{html.escape(label)}</b>.\n"
+                        "<i>All past logs and your 4-month timeline stay intact.</i>",
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=InlineKeyboardMarkup([[
+                            InlineKeyboardButton("Switch back", callback_data=f"sw:{'cequa' if brand == 'cizia' else 'cizia'}:0"),
+                        ]]),
+                    )
+                return
+
+            # Day 6+ bottle/tube finished: stop reminders cleanly (resumable in Course/Mini App)
+            if data.startswith("fin:"):
+                parts = data.split(":")
+                mcode = parts[1]
+                med_id = CODE_TO_MED.get(mcode)
+                if med_id and med_id in MED_BY_ID:
+                    spec = MED_BY_ID[med_id]
+                    storage.set_med_override(uid, med_id, paused=True, custom_note="finished")
+                    await q.answer(f"{spec.short_name} marked finished!")
+                    await q.edit_message_text(
+                        f"🏁 Marked <b>{html.escape(spec.name)}</b> as <b>finished</b>.\n"
+                        "<i>Reminders for it are stopped. You can resume anytime in Course tab (Mini App).</i>",
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=InlineKeyboardMarkup([[
+                            InlineKeyboardButton("↩ Undo / Resume", callback_data=f"res:{mcode}"),
+                        ]]),
+                    )
+                return
+
+            if data.startswith("res:"):
+                mcode = data.split(":", 1)[1]
+                med_id = CODE_TO_MED.get(mcode)
+                if med_id and med_id in MED_BY_ID:
+                    spec = MED_BY_ID[med_id]
+                    storage.set_med_override(uid, med_id, paused=False, custom_note="")
+                    await q.answer(f"{spec.short_name} resumed!")
+                    await q.edit_message_text(f"▶ Resumed <b>{html.escape(spec.name)}</b> reminders.", parse_mode=ParseMode.HTML)
+                return
+
             # Quick settings toggles
             if data.startswith("set:"):
                 _, key, val = data.split(":")
@@ -1078,7 +1146,12 @@ def build_application(config: Config, storage: Storage) -> Application:
                                 next_pending.med_id, next_pending.slot_index,
                                 now_ts + gap * 60,
                             )
-                        text, kb = format_session_card(updated_sess, gap)
+                        text, kb = format_session_card(
+                            updated_sess,
+                            gap,
+                            recovery_day_num=schedule_after.recovery_day,
+                            cyclosporine_brand=str(user.get("cyclosporine_brand") or "cequa"),
+                        )
                         if act == "t":
                             local_open = now_local(user["tz"]) + timedelta(seconds=hold_sec + eye_min * 60)
                             tz_label = tz_short_label(user["tz"], local_open)
