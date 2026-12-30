@@ -127,8 +127,9 @@ def create_web_app(config: Config, storage: Storage, *, webapp_dir: Path = WEBAP
         resp = await handler(request)
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["Referrer-Policy"] = "no-referrer"
-        if request.path.startswith("/api/"):
-            resp.headers["Cache-Control"] = "no-store"
+        if request.path == "/" or request.path.startswith("/api/") or request.path.startswith("/assets/"):
+            resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            resp.headers["Pragma"] = "no-cache"
         return resp
 
     app.middlewares.append(security_headers)
@@ -136,8 +137,15 @@ def create_web_app(config: Config, storage: Storage, *, webapp_dir: Path = WEBAP
     async def handle_health(_: web.Request) -> web.Response:
         return web.json_response({"status": "ok", "service": "hana-drops"})
 
-    async def handle_index(_: web.Request) -> web.FileResponse:
-        return web.FileResponse(webapp_dir / "index.html")
+    async def handle_index(_: web.Request) -> web.Response:
+        html_text = (webapp_dir / "index.html").read_text(encoding="utf-8")
+        css_p = webapp_dir / "styles.css"
+        js_p = webapp_dir / "app.js"
+        css_v = int(css_p.stat().st_mtime) if css_p.exists() else 1
+        js_v = int(js_p.stat().st_mtime) if js_p.exists() else 1
+        html_text = html_text.replace("/assets/styles.css", f"/assets/styles.css?v={css_v}")
+        html_text = html_text.replace("/assets/app.js", f"/assets/app.js?v={js_v}")
+        return web.Response(text=html_text, content_type="text/html", charset="utf-8")
 
     async def handle_state(request: web.Request) -> web.Response:
         user = auth_user(request)
