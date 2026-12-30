@@ -43,6 +43,7 @@ class MedicationSpec:
     instruction: str = ""
     safety_note: str = ""
     is_lubricant: bool = False
+    default_start_min: int | None = None
 
 
 @dataclass(frozen=True)
@@ -186,9 +187,10 @@ MEDICATIONS: tuple[MedicationSpec, ...] = (
         max_duration_days=15,
         duration_choices=(15,),
         phases=(
-            MedPhase(1, 15, 1, label="1x/day (after food)"),
+            MedPhase(1, 15, 1, label="1x/day (after lunch)"),
         ),
-        instruction="Take after breakfast / meal.",
+        instruction="Take after lunch.",
+        default_start_min=13 * 60 + 30,  # 13:30 default after lunch
     ),
     MedicationSpec(
         med_id="biodee_60k",

@@ -488,7 +488,11 @@ def build_daily_schedule(
         if phase is None:
             continue
 
-        pref = ov.get("preferred_start_min") if ov else None
+        pref = (
+            ov.get("preferred_start_min")
+            if (ov and ov.get("preferred_start_min") is not None)
+            else spec.default_start_min
+        )
         slots = compute_slots(anchor.start_min, anchor.span_min, phase, preferred_start_min=pref)
         summary = summary_by_id[spec.med_id]
 

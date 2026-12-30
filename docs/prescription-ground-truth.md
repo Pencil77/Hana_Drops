@@ -16,7 +16,7 @@
 | 4 | **Trehalube E/D** | Eye drop (lubricant) | `1 drop 6 times a day for 6 months` / `[1 drop every 1 hour on the 1st & 2nd day]` | **Days 1–2:** hourly across 12h (13 doses/day). **Days 3–180:** 6×/day *(applied **last** in multi-drop sessions)* | **180 days** *(6 × 30-day blocks)* |
 | 5 | **Cequa E/D** | Eye drop (cyclosporine) | `1 drop 2 times a day for 4-6 months` | **Days 1–120:** 2×/day *(lower bound default; editable up to 180 days / 6 months)* | **120 days** *(range 4–6 months)* |
 | 6 | **Hifenac-P tablets** | Oral tablet | `1 tablet twice a day for 2-3 days` | **Days 1–2:** 2×/day after food *(lower bound default; editable to 3 days / 6 tablets)* | **4 tablets** *(range 4–6 tabs)* |
-| 7 | **Limcee tablets** | Oral tablet (Vitamin C) | `1 tablet once a day for 15 days` | **Days 1–15:** 1×/day after food *(morning default)* | **15 tablets** |
+| 7 | **Limcee tablets** | Oral tablet (Vitamin C) | `1 tablet once a day for 15 days` | **Days 1–15:** 1×/day **after lunch** *(printed sheet does not specify a meal; default **13:30** per verbal advice)* | **15 tablets** |
 | 8 | **BIODEE 60K Cap** | Oral capsule (Vitamin D3) | `1 tablet for 1 week for 4 weeks` *(printed typo — see Safety Note below)* | **Once a week for 4 weeks:** **Days 1, 8, 15, 22** (1 capsule per week with meal) | **4 capsules** |
 
 ---
