@@ -114,21 +114,46 @@ async def run_scheduler_tick(
         if existing and existing.get("status") in ("taken", "skipped"):
             continue
 
-        spec = MED_BY_ID[med_id]
-        extra = f"\n<i>{html.escape(spec.instruction)}</i>" if spec.instruction else ""
-        dc = _date_code(svc_date)
-        mc = MED_TO_CODE[med_id]
-        kb = InlineKeyboardMarkup([[
-            InlineKeyboardButton(f"💧 Taking {spec.short_name}", callback_data=f"d:t:{dc}:{mc}:{slot_idx}"),
-            InlineKeyboardButton("⏰ Postpone", callback_data=f"d:p:{dc}:{mc}:{slot_idx}"),
-            InlineKeyboardButton("⏭ Skip", callback_data=f"d:s:{dc}:{mc}:{slot_idx}"),
-        ]])
-        msg_id = await _safe_send(
-            bot,
-            uid,
-            f"💧 <b>Ready for {html.escape(spec.name)}</b> — {html.escape(spec.dose_text)}{extra}",
-            reply_markup=kb,
+        hold_sec = int(user.get("drop_hold_sec", 7))
+        eye_min = int(user.get("eye_close_min", 3))
+        gap_min = int(user.get("drop_gap_min", 5))
+        cyclo_brand = str(user.get("cyclosporine_brand") or "cequa")
+        sched = build_daily_schedule(
+            user=user,
+            overrides=storage.get_overrides(uid),
+            anchor_row=storage.get_anchor(uid, svc_date),
+            day_logs=day_logs,
+            cumulative_counts=storage.get_cumulative_counts(uid),
+            target_date=svc_date,
         )
+        sess = next((s for s in sched.drop_sessions if s.session_key == session_key), None)
+        if sess and sess.first_pending:
+            text, kb = format_session_card(
+                sess,
+                gap_min,
+                recovery_day_num=sched.recovery_day,
+                cyclosporine_brand=cyclo_brand,
+                hold_sec=hold_sec,
+                eye_close_min=eye_min,
+            )
+            text = f"⏰ <b>Ready for next drop!</b>\n\n{text}"
+        else:
+            spec = MED_BY_ID[med_id]
+            extra = f"\n<i>{html.escape(spec.instruction)}</i>" if spec.instruction else ""
+            dc = _date_code(svc_date)
+            mc = MED_TO_CODE[med_id]
+            kb = InlineKeyboardMarkup([
+                [InlineKeyboardButton(f"💧 Apply {spec.short_name} ({hold_sec}s → {eye_min}m)", callback_data=f"d:t:{dc}:{mc}:{slot_idx}")],
+                [
+                    InlineKeyboardButton("⏰ Postpone", callback_data=f"d:p:{dc}:{mc}:{slot_idx}"),
+                    InlineKeyboardButton("⏭ Skip", callback_data=f"d:s:{dc}:{mc}:{slot_idx}"),
+                ],
+            ])
+            text = (
+                f"💧 <b>Ready for {html.escape(spec.name)}</b> — {html.escape(spec.dose_text)}{extra}\n"
+                f"<i>Tap below when bottle is in hand: {hold_sec}s apply → {eye_min}m eyes closed ping → next drop at {gap_min}m.</i>"
+            )
+        msg_id = await _safe_send(bot, uid, text, reply_markup=kb)
         if msg_id is not None:
             sent_count += 1
 
@@ -146,11 +171,20 @@ async def run_scheduler_tick(
         dc = _date_code(svc_date)
         mc = MED_TO_CODE[med_id]
         icon = "💧" if spec.kind == "drop" else "💊"
-        kb = InlineKeyboardMarkup([[
-            InlineKeyboardButton(f"💧 Taking {spec.short_name}", callback_data=f"d:t:{dc}:{mc}:{slot_idx}"),
-            InlineKeyboardButton("⏰ Postpone", callback_data=f"d:p:{dc}:{mc}:{slot_idx}"),
-            InlineKeyboardButton("⏭ Skip", callback_data=f"d:s:{dc}:{mc}:{slot_idx}"),
-        ]])
+        hold_sec = int(user.get("drop_hold_sec", 7))
+        eye_min = int(user.get("eye_close_min", 3))
+        primary_label = (
+            f"💧 Apply {spec.short_name} ({hold_sec}s → {eye_min}m)"
+            if spec.kind == "drop"
+            else f"✅ Taken {spec.short_name}"
+        )
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton(primary_label, callback_data=f"d:t:{dc}:{mc}:{slot_idx}")],
+            [
+                InlineKeyboardButton("⏰ Postpone", callback_data=f"d:p:{dc}:{mc}:{slot_idx}"),
+                InlineKeyboardButton("⏭ Skip", callback_data=f"d:s:{dc}:{mc}:{slot_idx}"),
+            ],
+        ])
         msg_id = await _safe_send(
             bot,
             uid,
@@ -216,6 +250,8 @@ async def run_scheduler_tick(
                         int(user["drop_gap_min"]),
                         recovery_day_num=schedule.recovery_day,
                         cyclosporine_brand=str(user.get("cyclosporine_brand") or "cequa"),
+                        hold_sec=int(user.get("drop_hold_sec", 7)),
+                        eye_close_min=int(user.get("eye_close_min", 3)),
                     )
                     msg_id = await _safe_send(bot, uid, text, reply_markup=kb)
                     if msg_id is not None:

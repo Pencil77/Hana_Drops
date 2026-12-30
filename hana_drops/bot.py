@@ -145,6 +145,8 @@ def format_session_card(
     *,
     recovery_day_num: int = 1,
     cyclosporine_brand: str = "cequa",
+    hold_sec: int = 7,
+    eye_close_min: int = 3,
 ) -> tuple[str, InlineKeyboardMarkup]:
     next_item = session.first_pending
     header = f"💧 <b>Eye Drop Session · {session.nominal_time}</b>"
@@ -175,8 +177,16 @@ def format_session_card(
         lines.append(f"Next: <b>{html.escape(next_item.name)}</b> — {html.escape(next_item.dose_text)}")
         if next_item.med_id == "ducira_gel":
             lines.append("<i>Pull lower eyelid gently and apply like kajal.</i>")
+        lines.append(
+            f"<i>Tap below when bottle is in hand: {hold_sec}s apply → {eye_close_min}m eyes closed ping → next drop at {drop_gap_min}m.</i>"
+        )
         rows.append([
-            InlineKeyboardButton(f"💧 Taking {next_item.short_name}", callback_data=f"d:t:{dc}:{mc}:{si}"),
+            InlineKeyboardButton(
+                f"💧 Apply {next_item.short_name} ({hold_sec}s → {eye_close_min}m)",
+                callback_data=f"d:t:{dc}:{mc}:{si}",
+            ),
+        ])
+        rows.append([
             InlineKeyboardButton("⏰ Postpone", callback_data=f"d:p:{dc}:{mc}:{si}"),
             InlineKeyboardButton("⏭ Skip", callback_data=f"d:s:{dc}:{mc}:{si}"),
         ])
@@ -1151,6 +1161,8 @@ def build_application(config: Config, storage: Storage) -> Application:
                             gap,
                             recovery_day_num=schedule_after.recovery_day,
                             cyclosporine_brand=str(user.get("cyclosporine_brand") or "cequa"),
+                            hold_sec=hold_sec,
+                            eye_close_min=eye_min,
                         )
                         if act == "t":
                             local_open = now_local(user["tz"]) + timedelta(seconds=hold_sec + eye_min * 60)

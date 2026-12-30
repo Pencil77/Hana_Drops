@@ -485,10 +485,13 @@
             `).join("")}
           </div>
           ${nextItem ? `
+            <p class="small muted" style="margin:10px 0 0">Tap when bottle is in hand: ${state.user.drop_hold_sec || 7}s apply → ${state.user.eye_close_min || 3}m eyes closed → next drop at ${state.user.drop_gap_min || 5}m.</p>
             <div class="btn-row">
-              <button type="button" class="btn btn-primary grow-2" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:taken">💧 Taking ${esc(nextItem.short_name)}</button>
-              <button type="button" class="btn" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:snooze">Postpone</button>
-              <button type="button" class="btn btn-ghost" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:skipped">Skip</button>
+              <button type="button" class="btn btn-primary" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:taken">💧 Apply ${esc(nextItem.short_name)} (${state.user.drop_hold_sec || 7}s → ${state.user.eye_close_min || 3}m)</button>
+            </div>
+            <div class="btn-row">
+              <button type="button" class="btn" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:snooze">⏰ Postpone</button>
+              <button type="button" class="btn btn-ghost" data-dose="${esc(nextItem.med_id)}:${nextItem.slot_index}:skipped">⏭ Skip</button>
             </div>
             ${state.recovery_day >= 6 && nextItem.med_id === "cequa" && (state.user.cyclosporine_brand || "cequa") !== "cizia" ? `
               <div class="btn-row"><button type="button" class="btn" id="hero-switch-cizia">🔄 Switched to Cizia (no fridge)</button></div>` : ""}
